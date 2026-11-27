@@ -1,0 +1,13 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion><groupId>x</groupId><artifactId>rt</artifactId><version>1</version>
+<properties><maven.compiler.source>17</maven.compiler.source><maven.compiler.target>17</maven.compiler.target><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding><appClasses>none</appClasses></properties>
+<dependencies>
+<dependency><groupId>junit</groupId><artifactId>junit</artifactId><version>4.13.2</version><scope>test</scope></dependency>
+<dependency><groupId>org.robolectric</groupId><artifactId>robolectric</artifactId><version>4.14.1</version><scope>test</scope><exclusions><exclusion><groupId>androidx.test</groupId><artifactId>*</artifactId></exclusion><exclusion><groupId>androidx.test.espresso</groupId><artifactId>*</artifactId></exclusion><exclusion><groupId>androidx.annotation</groupId><artifactId>*</artifactId></exclusion></exclusions></dependency>
+<dependency><groupId>org.robolectric</groupId><artifactId>android-all-instrumented</artifactId><version>14-robolectric-10818077-i7</version><scope>provided</scope></dependency>
+<dependency><groupId>ru.kurer</groupId><artifactId>app</artifactId><version>1</version><scope>system</scope><systemPath>${appJar}</systemPath></dependency>
+<dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>1.7.22</version><scope>test</scope></dependency>
+</dependencies>
+<build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.2.5</version>
+<configuration>
+<systemPropertyVariables><shots>${shots}</shots><robolectric.offline>true</robolectric.offline><robolectric.dependency.dir>/home/claude/rt/deps</robolectric.dependency.dir></systemPropertyVariables><redirectTestOutputToFile>false</redirectTestOutputToFile></configuration></plugin></plugins></build>
+</project>
