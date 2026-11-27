@@ -30,31 +30,39 @@ import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/** ARGEDA palettes: light violet for the client app, deep night + lime for the courier app. */
-class Palette(courier: Boolean) {
-    val bg = if (courier) 0xFF0C0A1C.toInt() else 0xFFF4F3FA.toInt()
-    val card = if (courier) 0xFF161331.toInt() else Color.WHITE
-    val field = if (courier) 0xFF0C0A1C.toInt() else 0xFFF0EEF8.toInt()
-    val ink = if (courier) 0xFFF1EFFF.toInt() else 0xFF120F2E.toInt()
-    val muted = if (courier) 0xFF9A95C0.toInt() else 0xFF6B6790.toInt()
-    val line = if (courier) 0xFF272250.toInt() else 0xFFE4E1F2.toInt()
-    val accent = if (courier) 0xFFC6F24E.toInt() else 0xFF5B3DF5.toInt()
-    val accent2 = if (courier) 0xFF8FE04A.toInt() else 0xFF8C5BFF.toInt()
+/**
+ * ARGEDA palettes. Each app has a light and a dark theme; the brand accent stays:
+ * violet for the client app, lime for the courier app.
+ */
+class Palette(courier: Boolean, val dark: Boolean) {
+    private fun pick(light: Long, darkV: Long) = (if (dark) darkV else light).toInt()
+    val bg = pick(0xFFF4F3FA, 0xFF0C0A1C)
+    val card = pick(0xFFFFFFFF, 0xFF161331)
+    val field = pick(0xFFF0EEF8, 0xFF0C0A1C)
+    val ink = pick(0xFF120F2E, 0xFFF1EFFF)
+    val muted = pick(0xFF6B6790, 0xFF9A95C0)
+    val line = pick(0xFFE4E1F2, 0xFF272250)
+    // button gradient
+    val accent = if (courier) 0xFFC6F24E.toInt() else pick(0xFF5B3DF5, 0xFF7B5CFF)
+    val accent2 = if (courier) 0xFF8FE04A.toInt() else pick(0xFF8C5BFF, 0xFFA07BFF)
     val onAccent = if (courier) 0xFF120F2E.toInt() else Color.WHITE
-    val soft = if (courier) 0xFF221E45.toInt() else 0xFFEEE9FF.toInt()
-    val link = if (courier) 0xFFB9AEFF.toInt() else 0xFF5B3DF5.toInt()
-    val ok = if (courier) 0xFF6EE7A8.toInt() else 0xFF14936A.toInt()
-    val okSoft = if (courier) 0xFF15352C.toInt() else 0xFFE4F7EF.toInt()
-    val bad = if (courier) 0xFFFF8080.toInt() else 0xFFD03A2A.toInt()
-    val warn = if (courier) 0xFF2A2440.toInt() else 0xFFFFF4DC.toInt()
+    /** Accent used for text and thin lines: must stay readable on bg. */
+    val accentInk = if (courier) pick(0xFF4C7A00, 0xFFC6F24E) else pick(0xFF5B3DF5, 0xFFB9A8FF)
+    val soft = if (courier) pick(0xFFEFF8D6, 0xFF221E45) else pick(0xFFEEE9FF, 0xFF221E45)
+    val link = pick(0xFF5B3DF5, 0xFFB9AEFF)
+    val ok = pick(0xFF14936A, 0xFF6EE7A8)
+    val okSoft = pick(0xFFE4F7EF, 0xFF15352C)
+    val bad = pick(0xFFD03A2A, 0xFFFF8080)
+    val warn = pick(0xFFFFF4DC, 0xFF2A2440)
     val star = 0xFFFFB21F.toInt()
     val lime = 0xFFC6F24E.toInt()
-    val hero = if (courier) intArrayOf(0xFF3A2C8C.toInt(), 0xFF120E2E.toInt()) else intArrayOf(0xFF8C5BFF.toInt(), 0xFF3B22C9.toInt())
+    val hero = if (dark) intArrayOf(0xFF3A2C8C.toInt(), 0xFF120E2E.toInt())
+               else if (courier) intArrayOf(0xFF4A3AB0.toInt(), 0xFF1E1650.toInt()) else intArrayOf(0xFF8C5BFF.toInt(), 0xFF3B22C9.toInt())
 }
 
 class MainActivity : Activity() {
     private val courier = ROLE == "courier"
-    private val c = Palette(courier)
+    private lateinit var c: Palette
     private val io = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
@@ -118,8 +126,10 @@ class MainActivity : Activity() {
         store = OrderStore(prefs)
         deviceId = prefs.getString("device_id", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_id", it).apply() }
         Notes.setup(this)
+        c = Palette(courier, isDark())
         window.statusBarColor = c.bg
-        if (!courier && Build.VERSION.SDK_INT >= 23) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        window.navigationBarColor = c.bg
+        if (!c.dark && Build.VERSION.SDK_INT >= 23) window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         setContentView(buildScreen())
         prefs.getString("addr", null)?.let { fAddr?.setText(it) }
         prefs.getString("phone", null)?.let { fPhone?.setText(it) }
@@ -129,6 +139,22 @@ class MainActivity : Activity() {
             else if (shift) Watcher.start(this)
             updateShift()
         }
+    }
+
+    /** "system" (default) follows the phone setting; "light" / "dark" are forced. */
+    private val theme get() = prefs.getString("theme", "system") ?: "system"
+    private fun isDark() = when (theme) {
+        "dark" -> true
+        "light" -> false
+        else -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+    private fun themeIcon() = when (theme) { "dark" -> "🌙"; "light" -> "☀"; else -> "◐" }
+
+    private fun cycleTheme() {
+        val next = when (theme) { "system" -> "light"; "light" -> "dark"; else -> "system" }
+        prefs.edit().putString("theme", next).commit()
+        toast(when (next) { "light" -> "Светлая тема"; "dark" -> "Тёмная тема"; else -> "Тема как в телефоне" })
+        recreate()
     }
 
     override fun onResume() { super.onResume(); Watcher.appVisible = true; polling = true; tick() }
@@ -248,7 +274,7 @@ class MainActivity : Activity() {
 
     private fun field(hint: String, type: Int = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, lines: Int = 1) = EditText(this).apply {
         this.hint = hint; setHintTextColor(c.muted); setTextColor(c.ink); textSize = 16f; inputType = type
-        background = round(c.field, 14, if (courier) c.line else null); setPadding(dp(14), dp(12), dp(14), dp(12))
+        background = round(c.field, 14, if (c.dark) c.line else null); setPadding(dp(14), dp(12), dp(14), dp(12))
         if (lines > 1) { minLines = lines; gravity = Gravity.TOP or Gravity.START; inputType = type or InputType.TYPE_TEXT_FLAG_MULTI_LINE }
         else imeOptions = EditorInfo.IME_ACTION_NEXT
     }
@@ -259,7 +285,7 @@ class MainActivity : Activity() {
     private fun weight() = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
 
     private fun dialog() = AlertDialog.Builder(this,
-        if (courier) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
+        if (c.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
 
     private fun buildScreen(): View {
         val root = vbox(16).apply { setPadding(dp(16), dp(14), dp(16), dp(40)) }
@@ -273,6 +299,10 @@ class MainActivity : Activity() {
             addView(text("ARGEDA", 20f, c.ink, true).apply { letterSpacing = 0.18f })
             addView(text(if (courier) "курьер по городу · для курьера" else "курьер по городу", 12f, c.muted, true))
         }, weight())
+        header.addView(text(themeIcon(), 19f, c.ink).apply {
+            gravity = Gravity.CENTER; background = round(c.card, 14, c.line); setOnClickListener { cycleTheme() }
+            contentDescription = "Тема оформления"
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
         header.addView(text("⚙", 20f, c.muted).apply {
             gravity = Gravity.CENTER; background = round(c.card, 14, c.line); setOnClickListener { openSettings() }
             contentDescription = "Настройки"
@@ -289,7 +319,7 @@ class MainActivity : Activity() {
         if (courier) {
             val stats = hbox(8)
             fun stat(caption: String, hot: Boolean): TextView {
-                val n = text("0", 26f, if (hot) c.accent else c.ink, true)
+                val n = text("0", 26f, if (hot) c.accentInk else c.ink, true)
                 stats.addView(vbox(0).apply {
                     background = round(c.card, 18, c.line); setPadding(dp(14), dp(12), dp(14), dp(12))
                     addView(n); addView(text(caption, 12f, c.muted, true))
@@ -414,7 +444,7 @@ class MainActivity : Activity() {
                 setPadding(dp(4), dp(12), dp(4), dp(10))
             }
             t.setOnClickListener {
-                tiles.forEach { x -> x.background = round(if (x === t) c.soft else c.card, 18, if (x === t) c.accent else c.line) }
+                tiles.forEach { x -> x.background = round(if (x === t) c.soft else c.card, 18, if (x === t) c.accentInk else c.line) }
                 fWhat?.apply { setText(fill); setSelection(text.length); requestFocus() }
             }
             tiles += t; row.addView(t, weight())
@@ -478,8 +508,8 @@ class MainActivity : Activity() {
     }
 
     private fun markChips(chips: List<TextView>, sel: Int) = chips.forEachIndexed { i, t ->
-        t.background = round(if (i == sel) c.soft else c.field, 999, if (i == sel) c.accent else c.line)
-        t.setTextColor(if (i == sel) c.accent else c.ink)
+        t.background = round(if (i == sel) c.soft else c.field, 999, if (i == sel) c.accentInk else c.line)
+        t.setTextColor(if (i == sel) c.accentInk else c.ink)
     }
 
     private fun setDue(t: Long, chipIdx: Int) {
@@ -584,7 +614,7 @@ class MainActivity : Activity() {
         val box = vbox(4)
         val bars = hbox(4); val labs = hbox(4)
         STEPS.forEachIndexed { i, s ->
-            bars.addView(View(this).apply { background = round(if (i <= o.step) (if (o.step == 4) c.ok else c.accent) else c.line, 3) }, LinearLayout.LayoutParams(0, dp(6), 1f))
+            bars.addView(View(this).apply { background = round(if (i <= o.step) (if (o.step == 4) c.ok else c.accentInk) else c.line, 3) }, LinearLayout.LayoutParams(0, dp(6), 1f))
             labs.addView(text(s, 10.5f, if (i == o.step) c.ink else c.muted, i == o.step), weight())
         }
         box.addView(bars, full()); box.addView(labs, full())

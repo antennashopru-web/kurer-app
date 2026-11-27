@@ -111,6 +111,10 @@ public class AppTest {
       // repeat it
       byText(root, "↻ Повторить заказ").performClick(); settle();
       assertEquals("Купи воду 5 л и яйца", all(root, EditText.class).get(0).getText().toString());
+      ctx.getSharedPreferences("kurer", 0).edit().putString("theme", "dark").commit();
+      MainActivity d = Robolectric.buildActivity(MainActivity.class).setup().get(); settle();
+      byText(d.findViewById(android.R.id.content), "Мои заказы").performClick(); settle();
+      shot(d, "client-dark");
       System.out.println("CLIENT OK");
     } else {
       ctx.getSharedPreferences("kurer", 0).edit().putString("device_id", "me").putString("name", "Арам").putString("my_phone", "+7 900 555-00-11").putBoolean("shift", true).commit();
@@ -153,6 +157,9 @@ public class AppTest {
       assertTrue(hasText(root, "Я в магазине"));
       shot(a, "courier");
       byText(root, "Готово").performClick(); settle(); shot(a, "courier-done");
+      ctx.getSharedPreferences("kurer", 0).edit().putString("theme", "dark").commit();
+      MainActivity d = Robolectric.buildActivity(MainActivity.class).setup().get(); settle();
+      shot(d, "courier-dark");
       System.out.println("COURIER OK");
     }
   }

@@ -41,7 +41,7 @@ object Notes {
             .setSmallIcon(icon(ctx)).setContentTitle(title).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(pi).setOngoing(ongoing).setAutoCancel(!ongoing)
-            .setColor(if (ROLE == "courier") 0xFFFFB21F.toInt() else 0xFFFF5A1F.toInt())
+            .setColor(if (ROLE == "courier") 0xFF8FE04A.toInt() else 0xFF5B3DF5.toInt())
             .setCategory(if (ongoing) Notification.CATEGORY_SERVICE else Notification.CATEGORY_MESSAGE)
         if (!ongoing) {
             @Suppress("DEPRECATION")
