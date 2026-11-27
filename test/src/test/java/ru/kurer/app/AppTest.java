@@ -70,6 +70,7 @@ public class AppTest {
       byText(root, "Отправить курьеру").performClick(); settle();
       assertEquals("short phone must be rejected", 0, prefsOrders(ctx).length());
       f.get(2).setText("+7 900 123-45-67"); f.get(3).setText("600");
+      shot(a, "client-form");
       byText(root, "Отправить курьеру").performClick(); settle();
       System.out.println("TOAST: " + ShadowToast.getTextOfLatestToast());
       JSONObject all = prefsOrders(ctx);
@@ -83,6 +84,7 @@ public class AppTest {
       // courier took it, bought bread only, is on the way
       o.put("step", 3).put("courierId", "c1").put("courierName", "Арам").put("courierPhone", "+7 900 555-00-11").put("receipt", 540);
       o.getJSONArray("items").getJSONObject(0).put("ok", true);
+      o.put("msgs", new JSONObject().put("m1", new JSONObject().put("from", "courier").put("t", "Пломбира нет, взять эскимо?").put("time", now - 60000)));
       all.put(id, o);
       // an older delivered order from the same phone (e.g. before reinstall: other device id)
       all.put("old", new JSONObject("{\"num\":\"07120\",\"what\":\"Купи воду 5 л и яйца\",\"items\":[{\"t\":\"воду 5 л\",\"ok\":true},{\"t\":\"яйца\",\"ok\":true}],\"addr\":\"ул. Абовяна, 12, кв. 5\",\"phone\":\"8 (900) 123-45-67\",\"budget\":0,\"note\":\"\",\"step\":4,\"clientId\":\"other\",\"courierName\":\"Арам\",\"receipt\":310}").put("time", now - 86400000L));
@@ -93,6 +95,11 @@ public class AppTest {
       assertTrue(hasText(root, "Сумма по чеку: 540 ₽"));
       assertTrue(hasText(root, "История · 1"));
       assertTrue(hasText(root, "Оцените доставку"));
+      assertTrue(hasText(root, "Пломбира нет, взять эскимо?"));
+      assertTrue(hasText(root, "Как можно скорее"));
+      byText(root, "Можно замену").performClick(); settle();
+      JSONObject msgs = prefsOrders(ctx).getJSONObject(id).getJSONObject("msgs");
+      assertEquals(2, msgs.length());
       shot(a, "client");
       // rate the old order 5 stars
       List<TextView> starsV = new ArrayList<>();
@@ -141,7 +148,11 @@ public class AppTest {
       assertTrue(after.getJSONObject("a").getJSONArray("items").getJSONObject(0).getBoolean("ok"));
       assertEquals("ticking moves to Покупаю", 2, after.getJSONObject("a").getInt("step"));
       assertTrue(hasText(root, "Выполнено сегодня · 1"));
+      byText(root, "Я в магазине").performClick(); settle();
+      assertEquals(1, prefsOrders(ctx).getJSONObject("b").getJSONObject("msgs").length());
+      assertTrue(hasText(root, "Я в магазине"));
       shot(a, "courier");
+      byText(root, "Готово").performClick(); settle(); shot(a, "courier-done");
       System.out.println("COURIER OK");
     }
   }

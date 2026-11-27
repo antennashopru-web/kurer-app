@@ -2,6 +2,9 @@ package ru.kurer.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.TimePickerDialog
+import android.text.Editable
+import android.text.TextWatcher
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -21,30 +24,32 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.*
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/** Two palettes: light orange for the client app, dark navy + amber for the courier app. */
+/** ARGEDA palettes: light violet for the client app, deep night + lime for the courier app. */
 class Palette(courier: Boolean) {
-    val bg = if (courier) 0xFF0F1420.toInt() else 0xFFF5F6FA.toInt()
-    val card = if (courier) 0xFF18202F.toInt() else Color.WHITE
-    val field = if (courier) 0xFF0F1420.toInt() else 0xFFF1F3F8.toInt()
-    val ink = if (courier) 0xFFEEF2FA.toInt() else 0xFF151A2B.toInt()
-    val muted = if (courier) 0xFF93A0B8.toInt() else 0xFF667089.toInt()
-    val line = if (courier) 0xFF273247.toInt() else 0xFFE2E5EE.toInt()
-    val accent = if (courier) 0xFFFFB21F.toInt() else 0xFFFF5A1F.toInt()
-    val accent2 = if (courier) 0xFFFF8A1F.toInt() else 0xFFFFB21F.toInt()
-    val onAccent = if (courier) 0xFF1B1204.toInt() else Color.WHITE
-    val soft = if (courier) 0xFF22304A.toInt() else 0xFFFFF0E8.toInt()
-    val link = if (courier) 0xFF8FB0FF.toInt() else 0xFF2F55E4.toInt()
-    val ok = if (courier) 0xFF4FD39A.toInt() else 0xFF17915F.toInt()
-    val okSoft = if (courier) 0xFF16352B.toInt() else 0xFFE6F6EE.toInt()
-    val bad = if (courier) 0xFFFF7A7A.toInt() else 0xFFC8341E.toInt()
-    val warn = if (courier) 0xFF2C2616.toInt() else 0xFFFFF6E0.toInt()
+    val bg = if (courier) 0xFF0C0A1C.toInt() else 0xFFF4F3FA.toInt()
+    val card = if (courier) 0xFF161331.toInt() else Color.WHITE
+    val field = if (courier) 0xFF0C0A1C.toInt() else 0xFFF0EEF8.toInt()
+    val ink = if (courier) 0xFFF1EFFF.toInt() else 0xFF120F2E.toInt()
+    val muted = if (courier) 0xFF9A95C0.toInt() else 0xFF6B6790.toInt()
+    val line = if (courier) 0xFF272250.toInt() else 0xFFE4E1F2.toInt()
+    val accent = if (courier) 0xFFC6F24E.toInt() else 0xFF5B3DF5.toInt()
+    val accent2 = if (courier) 0xFF8FE04A.toInt() else 0xFF8C5BFF.toInt()
+    val onAccent = if (courier) 0xFF120F2E.toInt() else Color.WHITE
+    val soft = if (courier) 0xFF221E45.toInt() else 0xFFEEE9FF.toInt()
+    val link = if (courier) 0xFFB9AEFF.toInt() else 0xFF5B3DF5.toInt()
+    val ok = if (courier) 0xFF6EE7A8.toInt() else 0xFF14936A.toInt()
+    val okSoft = if (courier) 0xFF15352C.toInt() else 0xFFE4F7EF.toInt()
+    val bad = if (courier) 0xFFFF8080.toInt() else 0xFFD03A2A.toInt()
+    val warn = if (courier) 0xFF2A2440.toInt() else 0xFFFFF4DC.toInt()
     val star = 0xFFFFB21F.toInt()
-    val hero = if (courier) intArrayOf(0xFF3B4F7A.toInt(), 0xFF121A2B.toInt()) else intArrayOf(0xFFFFB21F.toInt(), 0xFFC2370A.toInt())
+    val lime = 0xFFC6F24E.toInt()
+    val hero = if (courier) intArrayOf(0xFF3A2C8C.toInt(), 0xFF120E2E.toInt()) else intArrayOf(0xFF8C5BFF.toInt(), 0xFF3B22C9.toInt())
 }
 
 class MainActivity : Activity() {
@@ -82,6 +87,21 @@ class MainActivity : Activity() {
     private var fBudget: EditText? = null
     private var fNote: EditText? = null
     private var formCard: View? = null
+    private var addrChips: LinearLayout? = null
+    private var due = 0L
+    private var pay = "cash"
+    private var dueChips: List<TextView> = emptyList()
+    private var payChips: List<TextView> = emptyList()
+    /** Unsent chat text per order, kept across list rebuilds. */
+    private val drafts = HashMap<String, String>()
+    private var focusedChat: String? = null
+    private var tab = 0
+    private var tabChosen = false
+    private val tabViews = mutableListOf<TextView>()
+    private val tabNames = mutableListOf<String>()
+    private var formSection: View? = null
+    private lateinit var ordersSection: LinearLayout
+    private val courierBoxes = mutableListOf<LinearLayout>()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Int) = v * resources.displayMetrics.density
@@ -153,12 +173,18 @@ class MainActivity : Activity() {
                 if (known != null && fresh.any { it !in known }) { toast("Новый заказ!"); buzz(longArrayOf(0, 200, 100, 200)) }
                 knownNew = fresh
                 Watcher.saveSeenNew(this, fresh)
+                Watcher.takeNewMsgs(this, all.filter { it.step in 1..3 && it.courierId == deviceId }).lastOrNull()?.let { (o, m) ->
+                    toast("Клиент (№${o.num}): ${m.t}"); buzz(longArrayOf(0, 120, 80, 120))
+                }
             } else {
                 val seen = Watcher.seenSteps(this)
                 var changed: Order? = null
                 mine(all).forEach { o -> val was = seen.optInt(o.id, -1); if (was >= 0 && was != o.step) changed = o; seen.put(o.id, o.step) }
                 Watcher.saveSeenSteps(this, seen)
                 changed?.let { toast("Заказ №${it.num}: ${Watcher.statusText(it)}"); buzz(longArrayOf(0, 120)) }
+                Watcher.takeNewMsgs(this, mine(all).filter { it.step < 4 }).lastOrNull()?.let { (_, m) ->
+                    toast("Курьер: ${m.t}"); buzz(longArrayOf(0, 120, 80, 120))
+                }
                 if (mine(all).any { it.step < 4 }) Watcher.start(this)
             }
             orders = all.sortedByDescending { it.time }
@@ -239,13 +265,13 @@ class MainActivity : Activity() {
         val root = vbox(16).apply { setPadding(dp(16), dp(14), dp(16), dp(40)) }
 
         // header
-        val header = hbox(10).apply { setGravity(Gravity.CENTER_VERTICAL) }
-        header.addView(text(if (courier) "🛵" else "🛍", 20f, Color.WHITE).apply {
-            gravity = Gravity.CENTER; background = grad(intArrayOf(c.accent, c.accent2), 13)
-        }, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val header = hbox(12).apply { setGravity(Gravity.CENTER_VERTICAL) }
+        header.addView(ImageView(this).apply {
+            try { setImageDrawable(packageManager.getApplicationIcon(applicationInfo)) } catch (e: Exception) { }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
         header.addView(vbox(0).apply {
-            addView(text("Курьер по городу", 18f, c.ink, true))
-            addView(text(if (courier) "КУРЬЕР" else "КЛИЕНТ", 12f, c.muted, true).apply { letterSpacing = 0.06f })
+            addView(text("ARGEDA", 20f, c.ink, true).apply { letterSpacing = 0.18f })
+            addView(text(if (courier) "курьер по городу · для курьера" else "курьер по городу", 12f, c.muted, true))
         }, weight())
         header.addView(text("⚙", 20f, c.muted).apply {
             gravity = Gravity.CENTER; background = round(c.card, 14, c.line); setOnClickListener { openSettings() }
@@ -258,7 +284,7 @@ class MainActivity : Activity() {
         }
         root.addView(dbBanner)
 
-        root.addView(hero(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (courier) 190 else 170)))
+        root.addView(hero(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (courier) 190 else 160)))
 
         if (courier) {
             val stats = hbox(8)
@@ -272,21 +298,62 @@ class MainActivity : Activity() {
             }
             stNew = stat("новых", true); stWork = stat("у меня", false); stToday = stat("за сегодня", false)
             root.addView(stats)
+            root.addView(tabs(listOf("Новые", "Мои", "Готово")), full())
             status = text("Загружаю заказы…", 13f, c.muted)
             root.addView(status)
+            list = vbox(12)
+            root.addView(list, full())
         } else {
-            root.addView(categories())
-            formCard = orderForm()
-            root.addView(formCard)
+            root.addView(tabs(listOf("Новый заказ", "Мои заказы")), full())
+            formSection = vbox(16).apply {
+                addView(categories())
+                formCard = orderForm()
+                addView(formCard)
+            }
+            root.addView(formSection, full())
+            ordersSection = vbox(12)
             status = text("", 13f, c.bad).apply { visibility = View.GONE }
-            root.addView(status)
+            ordersSection.addView(status)
+            list = vbox(12)
+            ordersSection.addView(list, full())
+            root.addView(ordersSection, full())
         }
-        list = vbox(12)
-        root.addView(list, full())
+        selectTab(0)
 
         scroll = ScrollView(this).apply { setBackgroundColor(c.bg); isFillViewport = true; addView(root) }
         return scroll
     }
+
+    /** Segmented control under the hero. */
+    private fun tabs(names: List<String>): View {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; background = round(c.card, 16, c.line); setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        tabNames.clear(); tabNames += names
+        names.forEachIndexed { i, n ->
+            val t = text(n, 14f, c.muted, true).apply {
+                gravity = Gravity.CENTER; setPadding(dp(6), dp(11), dp(6), dp(11))
+                setOnClickListener { tabChosen = true; selectTab(i) }
+            }
+            tabViews += t; bar.addView(t, weight())
+        }
+        return bar
+    }
+
+    private fun selectTab(i: Int) {
+        tab = i
+        tabViews.forEachIndexed { j, t ->
+            t.background = if (j == i) grad(intArrayOf(c.accent, c.accent2), 12, GradientDrawable.Orientation.LEFT_RIGHT) else null
+            t.setTextColor(if (j == i) c.onAccent else c.muted)
+        }
+        if (courier) courierBoxes.forEachIndexed { j, b -> b.visibility = if (j == i) View.VISIBLE else View.GONE }
+        else {
+            formSection?.visibility = if (i == 0) View.VISIBLE else View.GONE
+            if (::ordersSection.isInitialized) ordersSection.visibility = if (i == 1) View.VISIBLE else View.GONE
+        }
+    }
+
+    private fun tabLabel(i: Int, n: Int) { tabViews.getOrNull(i)?.text = if (n > 0) "${tabNames[i]} · $n" else tabNames[i] }
 
     private fun hero(): View {
         val frame = FrameLayout(this).apply { background = grad(c.hero, 22, GradientDrawable.Orientation.TR_BL); clipToOutline = true }
@@ -296,11 +363,17 @@ class MainActivity : Activity() {
                     FrameLayout.LayoutParams(-1, -1))
             }
         } catch (e: Exception) { /* no banner image bundled: the gradient stays */ }
+        // big ARGEDA "A" mark as decoration
+        frame.addView(text("A", 210f, 0x22FFFFFF, true).apply {
+            includeFontPadding = false; setPadding(0, 0, dp(10), 0)
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        frame.addView(View(this).apply { background = round(c.lime, 999) },
+            FrameLayout.LayoutParams(dp(54), dp(6), Gravity.TOP or Gravity.START).apply { setMargins(dp(18), dp(20), 0, 0) })
         frame.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x99000000.toInt()))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x55000000))
         }, FrameLayout.LayoutParams(-1, -1))
         val box = vbox(4).apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
-        heroTitle = text(if (courier) "Смена открыта" else "Купим и привезём за час", 22f, Color.WHITE, true)
+        heroTitle = text(if (courier) "Смена открыта" else "Купим и привезём\nза час", 24f, Color.WHITE, true)
         heroSub = text(if (courier) "" else "Напишите, что нужно, курьер сделает", 14f, 0xEEFFFFFF.toInt())
         box.addView(heroTitle); box.addView(heroSub)
         if (courier) {
@@ -367,6 +440,9 @@ class MainActivity : Activity() {
         form.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(chips) })
         fAddr = field("Улица, дом, квартира")
         form.addView(labeled("Адрес доставки", fAddr!!))
+        addrChips = hbox(6)
+        form.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(addrChips) })
+        fillAddrChips()
         fPhone = field("+7 900 000-00-00", InputType.TYPE_CLASS_PHONE)
         fBudget = field("500", InputType.TYPE_CLASS_NUMBER)
         val row = hbox(12)
@@ -375,10 +451,73 @@ class MainActivity : Activity() {
         form.addView(row)
         fNote = field("Например: хлеб чёрный, пломбир")
         form.addView(labeled("Комментарий", fNote!!))
+        val dueRow = hbox(6)
+        val dueOpts = listOf("Как можно скорее" to 0L, "Через час" to 3600_000L, "Через 2 часа" to 7200_000L, "Ко времени…" to -1L)
+        dueChips = dueOpts.map { (name, off) ->
+            chip(name) {
+                when {
+                    off == 0L -> setDue(0L, 0)
+                    off > 0 -> setDue(System.currentTimeMillis() + off, dueOpts.indexOfFirst { it.second == off })
+                    else -> pickTime()
+                }
+            }.also { dueRow.addView(it) }
+        }
+        form.addView(labeled("Когда доставить", HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(dueRow) }))
+        val payRow = hbox(6)
+        payChips = PAY.entries.map { (k, name) -> chip(name) { pay = k; markChips(payChips, PAY.keys.indexOf(k)) }.also { payRow.addView(it) } }
+        form.addView(labeled("Оплата покупок", payRow))
+        markChips(dueChips, 0); markChips(payChips, 0)
         lateinit var send: Button
         send = primary("Отправить курьеру") { submit(send) }
         form.addView(send, full())
         return form
+    }
+
+    private fun chip(s: String, onClick: () -> Unit) = text(s, 14f, c.ink, true).apply {
+        background = round(c.field, 999, c.line); setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onClick() }
+    }
+
+    private fun markChips(chips: List<TextView>, sel: Int) = chips.forEachIndexed { i, t ->
+        t.background = round(if (i == sel) c.soft else c.field, 999, if (i == sel) c.accent else c.line)
+        t.setTextColor(if (i == sel) c.accent else c.ink)
+    }
+
+    private fun setDue(t: Long, chipIdx: Int) {
+        due = t; markChips(dueChips, chipIdx)
+        if (chipIdx == 3) dueChips[3].text = "Ко времени: " + hhmm(t) else dueChips[3].text = "Ко времени…"
+    }
+
+    private fun pickTime() {
+        val cal = Calendar.getInstance().apply { add(Calendar.HOUR_OF_DAY, 1) }
+        TimePickerDialog(this, { _, h, m ->
+            val t = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, h); set(Calendar.MINUTE, m); set(Calendar.SECOND, 0) }
+            if (t.timeInMillis < System.currentTimeMillis()) t.add(Calendar.DAY_OF_YEAR, 1)
+            setDue(t.timeInMillis, 3)
+        }, cal.get(Calendar.HOUR_OF_DAY), 0, true).show()
+    }
+
+    private fun hhmm(t: Long): String {
+        val k = Calendar.getInstance().apply { timeInMillis = t }
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_YEAR) == k.get(Calendar.DAY_OF_YEAR)
+        return (if (today) "" else "завтра ") + String.format("%02d:%02d", k.get(Calendar.HOUR_OF_DAY), k.get(Calendar.MINUTE))
+    }
+
+    private fun dueText(o: Order) = if (o.due > 0) "🕑 Доставить к ${hhmm(o.due)}" else "⚡ Как можно скорее"
+
+    private fun savedAddrs(): List<String> = try {
+        val a = JSONArray(prefs.getString("addrs", "[]")); (0 until a.length()).map { a.getString(it) }
+    } catch (e: Exception) { emptyList() }
+
+    private fun rememberAddr(addr: String) {
+        val l = (listOf(addr) + savedAddrs().filter { it != addr }).take(4)
+        prefs.edit().putString("addrs", JSONArray(l).toString()).apply(); fillAddrChips()
+    }
+
+    private fun fillAddrChips() {
+        val box = addrChips ?: return
+        box.removeAllViews()
+        savedAddrs().forEach { a -> box.addView(chip("📍 $a") { fAddr?.setText(a); fAddr?.setSelection(a.length) }) }
+        (box.parent as? View)?.visibility = if (box.childCount == 0) View.GONE else View.VISIBLE
     }
 
     private fun submit(btn: Button) {
@@ -392,7 +531,8 @@ class MainActivity : Activity() {
         }
         val items = parseItems(what).ifEmpty { listOf(Item(what, false)) }
         val o = Order("", (System.currentTimeMillis() / 1000 % 100000).toString().padStart(5, '0'), what, items, addr, phone,
-            fBudget!!.text.toString().toIntOrNull() ?: 0, fNote!!.text.toString().trim(), 0, System.currentTimeMillis(), deviceId)
+            fBudget!!.text.toString().toIntOrNull() ?: 0, fNote!!.text.toString().trim(), 0, System.currentTimeMillis(), deviceId,
+            due = due, pay = pay)
         btn.isEnabled = false; btn.text = "Отправляю…"
         writeGen++
         io.execute {
@@ -401,12 +541,13 @@ class MainActivity : Activity() {
                 btn.isEnabled = true; btn.text = "Отправить курьеру"
                 if (err == null) {
                     prefs.edit().putString("addr", addr).putString("phone", phone).apply()
+                    rememberAddr(addr); setDue(0L, 0)
                     fWhat!!.setText(""); fNote!!.setText(""); fBudget!!.setText("")
                     listOf(fWhat, fAddr, fPhone).forEach { it?.error = null }
                     toast("Заказ №${o.num} отправлен. Сообщим, когда курьер примет его.")
                     Watcher.start(this)
                     refresh()
-                    ui.postDelayed({ scroll.smoothScrollTo(0, list.top) }, 300)
+                    tabChosen = true; selectTab(1); scroll.smoothScrollTo(0, 0)
                 } else toast("Не удалось отправить заказ. Проверьте интернет и попробуйте ещё раз.")
             }
         }
@@ -416,7 +557,9 @@ class MainActivity : Activity() {
     private fun repeatOrder(o: Order) {
         fWhat?.setText(o.what); fAddr?.setText(o.addr); fPhone?.setText(o.phone)
         fBudget?.setText(if (o.budget > 0) o.budget.toString() else ""); fNote?.setText(o.note)
-        scroll.smoothScrollTo(0, formCard?.top ?: 0)
+        pay = o.pay; markChips(payChips, PAY.keys.indexOf(o.pay).coerceAtLeast(0)); setDue(0L, 0)
+        tabChosen = true; selectTab(0)
+        ui.post { scroll.smoothScrollTo(0, formSection?.top ?: 0) }
         toast("Проверьте заказ и нажмите «Отправить курьеру»")
     }
 
@@ -471,8 +614,14 @@ class MainActivity : Activity() {
         val mine = mine(orders)
         if (netError != null) { status.visibility = View.VISIBLE; status.text = "⚠ Нет связи с базой заказов: $netError. Повторяю…" } else status.visibility = View.GONE
         list.addView(section("Мои заказы"))
-        if (mine.isEmpty()) { list.addView(empty(if (loaded) "Заказов пока нет. Напишите поручение выше, например «купи хлеб и мороженое»." else "Загружаю ваши заказы…")); return }
         val active = mine.filter { it.step < 4 }
+        tabLabel(1, active.size)
+        if (loaded && !tabChosen) { tabChosen = true; if (active.isNotEmpty()) selectTab(1) }
+        if (mine.isEmpty()) {
+            list.addView(empty(if (loaded) "Заказов пока нет. Откройте «Новый заказ» и напишите поручение, например «купи хлеб и мороженое»." else "Загружаю ваши заказы…"))
+            if (loaded) list.addView(primary("Сделать заказ") { tabChosen = true; selectTab(0) }, full())
+            return
+        }
         val done = mine.filter { it.step == 4 }
         if (active.isEmpty()) list.addView(empty("Активных заказов нет"))
         active.forEach { list.addView(clientCard(it), full()) }
@@ -494,8 +643,9 @@ class MainActivity : Activity() {
         if (o.step >= 2) lines += "Куплено $bought из ${o.items.size}: ${o.items.joinToString(", ") { (if (it.ok) "✓ " else "") + it.t }}"
         else lines += "Список: ${o.items.joinToString(", ") { it.t }}"
         if (o.step >= 3 && o.missing.isNotEmpty()) lines += "Не нашлось: ${o.missing.joinToString(", ") { it.t }}"
-        if (o.receipt > 0) lines += "Сумма по чеку: ${o.receipt} ₽"
+        if (o.receipt > 0) lines += "Сумма по чеку: ${o.receipt} ₽ · ${PAY[o.pay]?.lowercase() ?: ""}"
         else if (o.budget > 0) lines += "Бюджет: до ${o.budget} ₽"
+        lines += dueText(o)
         lines += "📍 ${o.addr}"
         k.addView(text(lines.joinToString("\n"), 15f, c.muted).apply { setLineSpacing(dpf(3), 1f) })
         if (o.step == 0) {
@@ -507,6 +657,7 @@ class MainActivity : Activity() {
             val who = if (o.courierName.isNotEmpty()) "Курьер ${o.courierName}" else "Курьер принял заказ"
             if (o.courierPhone.isNotEmpty()) k.addView(pillLink("🛵 $who · ☎ позвонить") { call(o.courierPhone) }, full())
             else k.addView(text("🛵 $who", 15f, c.ink, true))
+            k.addView(chat(o, listOf("Можно замену", "Позвоните мне", "Жду у подъезда", "Спасибо!")), full())
         }
         return k
     }
@@ -552,23 +703,34 @@ class MainActivity : Activity() {
             others > 0 -> "Обновляется автоматически · ещё $others в работе у других курьеров"
             else -> "Обновляется автоматически"
         }
-        if (myActive.isNotEmpty()) {
-            list.addView(section("Мои заказы · ${myActive.size}"))
-            myActive.sortedBy { it.time }.forEach { list.addView(courierCard(it), full()) }
+        tabLabel(0, fresh.size); tabLabel(1, myActive.size); tabLabel(2, doneToday.size)
+        courierBoxes.clear()
+        val boxNew = vbox(12); val boxMine = vbox(12); val boxDone = vbox(12)
+        courierBoxes += listOf(boxNew, boxMine, boxDone)
+        listOf(boxNew, boxMine, boxDone).forEach { list.addView(it, full()) }
+
+        boxNew.addView(section("Новые заказы" + if (fresh.isNotEmpty()) " · ${fresh.size}" else ""))
+        if (fresh.isEmpty()) boxNew.addView(empty(if (loaded) "Новых заказов нет. Как только клиент отправит поручение, оно появится здесь." else "Загружаю заказы…"))
+        fresh.sortedBy { it.time }.forEach { boxNew.addView(courierCard(it), full()) }
+
+        boxMine.addView(section("Мои заказы · ${myActive.size}"))
+        if (myActive.isEmpty()) boxMine.addView(empty("Сейчас у вас нет заказов. Возьмите заказ во вкладке «Новые»."))
+        myActive.sortedBy { it.time }.forEach { boxMine.addView(courierCard(it), full()) }
+
+        val sum = doneToday.sumOf { it.receipt }
+        boxDone.addView(section("Выполнено сегодня · ${doneToday.size}" + if (sum > 0) " · по чекам $sum ₽" else ""))
+        if (doneToday.isEmpty()) boxDone.addView(empty("Сегодня пока нет доставленных заказов"))
+        val rated = doneToday.filter { it.rating > 0 }
+        if (rated.isNotEmpty()) boxDone.addView(text("Средняя оценка: " + String.format("%.1f", rated.map { it.rating }.average()) + " ★ из ${rated.size} оценок", 14f, c.star, true))
+        doneToday.take(30).forEach { o ->
+            boxDone.addView(card(6).apply {
+                addView(head(o), full()); addView(text(o.what, 16f, c.ink, true))
+                if (o.receipt > 0) addView(text("По чеку: ${o.receipt} ₽", 13f, c.muted))
+                if (o.rating > 0) addView(text("Оценка клиента: ${stars(o.rating)}", 13f, c.star, true))
+            }, full())
         }
-        list.addView(section("Новые заказы" + if (fresh.isNotEmpty()) " · ${fresh.size}" else ""))
-        if (fresh.isEmpty()) list.addView(empty(if (loaded) "Новых заказов нет. Как только клиент отправит поручение, оно появится здесь." else "Загружаю заказы…"))
-        fresh.sortedBy { it.time }.forEach { list.addView(courierCard(it), full()) }
-        if (doneToday.isNotEmpty()) {
-            val sum = doneToday.sumOf { it.receipt }
-            list.addView(section("Выполнено сегодня · ${doneToday.size}" + if (sum > 0) " · по чекам $sum ₽" else ""))
-            doneToday.take(20).forEach { o ->
-                list.addView(card(6).apply {
-                    addView(head(o), full()); addView(text(o.what, 16f, c.ink, true))
-                    if (o.rating > 0) addView(text("Оценка клиента: ${stars(o.rating)}", 13f, c.star, true))
-                }, full())
-            }
-        }
+        if (loaded && !tabChosen) { tabChosen = true; tab = if (myActive.isNotEmpty()) 1 else 0 }
+        selectTab(tab)
     }
 
     private fun courierCard(o: Order): View {
@@ -593,14 +755,67 @@ class MainActivity : Activity() {
         k.addView(pillLink("📍 ${o.addr}") { map(o.addr) }, full())
         if (o.step >= 1) k.addView(pillLink("☎ ${o.phone}") { call(o.phone) }, full())
         val extra = listOfNotNull(
+            dueText(o),
+            "💳 Оплата: ${PAY[o.pay]?.lowercase() ?: "наличными"}",
             if (o.budget > 0) "Бюджет клиента: до ${o.budget} ₽" else null,
             if (o.receipt > 0) "По чеку: ${o.receipt} ₽, взять с клиента" else null,
             if (o.note.isNotEmpty()) "💬 ${o.note}" else null)
         if (extra.isNotEmpty()) k.addView(text(extra.joinToString("\n"), 15f, c.muted))
+        if (o.step >= 1) k.addView(chat(o, listOf("Я в магазине", "Чего-то нет, что взять вместо?", "Буду через 10 минут", "Я на месте")), full())
         k.addView(track(o), full())
         k.addView(primary(NEXT[o.step]) { advance(o) }, full())
         if (o.step in 1..2) k.addView(ghost("Отказаться от заказа") { refuse(o) }, full())
         return k
+    }
+
+    /** Chat between the client and the courier inside one order. */
+    private fun chat(o: Order, quick: List<String>): View {
+        val box = vbox(8).apply { background = round(c.bg, 16); setPadding(dp(12), dp(12), dp(12), dp(12)) }
+        box.addView(label("💬 Чат с " + if (courier) "клиентом" else "курьером"))
+        val shown = o.msgs.takeLast(6)
+        if (shown.isEmpty()) box.addView(text(if (courier) "Напишите клиенту, если чего-то нет или нужна замена" else "Здесь можно написать курьеру", 13f, c.muted))
+        shown.forEach { m ->
+            val mine = m.from == ROLE
+            val bubble = text(m.t, 15f, if (mine) c.onAccent else c.ink).apply {
+                background = if (mine) grad(intArrayOf(c.accent, c.accent2), 16, GradientDrawable.Orientation.LEFT_RIGHT) else round(c.card, 16, c.line)
+                setPadding(dp(12), dp(8), dp(12), dp(8)); maxWidth = dp(260)
+            }
+            val time = text(hhmm(m.time), 11f, c.muted)
+            box.addView(vbox(2).apply {
+                setGravity(if (mine) Gravity.END else Gravity.START)
+                addView(bubble, LinearLayout.LayoutParams(-2, -2)); addView(time, LinearLayout.LayoutParams(-2, -2))
+            }, full())
+        }
+        val q = hbox(6)
+        quick.forEach { t -> q.addView(chip(t) { sendMsg(o, t) }) }
+        box.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(q) })
+        val row = hbox(8).apply { setGravity(Gravity.CENTER_VERTICAL) }
+        val input = field("Сообщение…").apply {
+            setText(drafts[o.id] ?: ""); imeOptions = EditorInfo.IME_ACTION_SEND
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, cc: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, cc: Int) {}
+                override fun afterTextChanged(e: Editable?) { drafts[o.id] = e?.toString() ?: "" }
+            })
+            setOnFocusChangeListener { _, f -> if (f) focusedChat = o.id else if (focusedChat == o.id) focusedChat = null }
+            setOnEditorActionListener { v, _, _ -> sendMsg(o, v.text.toString()); true }
+        }
+        row.addView(input, weight())
+        row.addView(text("➤", 20f, c.onAccent, true).apply {
+            gravity = Gravity.CENTER; background = grad(intArrayOf(c.accent, c.accent2), 14); contentDescription = "Отправить"
+            setOnClickListener { sendMsg(o, input.text.toString()) }
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        box.addView(row, full())
+        if (focusedChat == o.id) ui.post { input.requestFocus(); input.setSelection(input.text.length) }
+        return box
+    }
+
+    private fun sendMsg(o: Order, raw: String) {
+        val t = raw.trim(); if (t.isEmpty()) return
+        val m = Msg(ROLE, t, System.currentTimeMillis())
+        drafts.remove(o.id)
+        // my own message is not "incoming", so seen counters stay right
+        change(o.id, { it.copy(msgs = it.msgs + m) }) { store.addMsg(o.id, m) }
     }
 
     private fun empty(s: String) = text(s, 15f, c.muted).apply {

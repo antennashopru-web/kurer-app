@@ -16,7 +16,7 @@ printf 'package ru.kurer.app\nconst val ROLE = "%s"\n' "$ROLE" > $B/gen/Role.kt
 python3 $K/icon.py "$ROLE" "$COLOR" $B/res
 cat > $B/AndroidManifest.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$PKG" android:versionCode="5" android:versionName="1.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$PKG" android:versionCode="6" android:versionName="1.2">
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.VIBRATE"/>

@@ -12,6 +12,11 @@ val NEXT = listOf("Принять заказ", "Начать покупки", "�
 
 data class Item(val t: String, val ok: Boolean)
 
+/** A chat message inside an order. from: "client" or "courier". */
+data class Msg(val from: String, val t: String, val time: Long)
+
+val PAY = linkedMapOf("cash" to "Наличными", "transfer" to "Переводом курьеру")
+
 data class Order(
     val id: String,
     val num: String,
@@ -32,6 +37,10 @@ data class Order(
     val doneAt: Long = 0,
     /** 1..5 stars from the client, 0 = not rated. */
     val rating: Int = 0,
+    val msgs: List<Msg> = emptyList(),
+    /** Wanted delivery time, epoch ms; 0 = as soon as possible. */
+    val due: Long = 0,
+    val pay: String = "cash",
 ) {
     val missing get() = items.filter { !it.ok }
 
@@ -41,6 +50,7 @@ data class Order(
         .put("step", step).put("time", time).put("clientId", clientId)
         .put("courierId", courierId).put("courierName", courierName).put("courierPhone", courierPhone)
         .put("receipt", receipt).put("doneAt", doneAt).put("rating", rating)
+        .put("due", due).put("pay", pay)
 
     companion object {
         fun fromJson(id: String, o: JSONObject): Order {
@@ -54,9 +64,21 @@ data class Order(
                 o.optInt("step").coerceIn(0, 4), o.optLong("time"), o.optString("clientId"),
                 o.optString("courierId"), o.optString("courierName"), o.optString("courierPhone"),
                 o.optInt("receipt"), o.optLong("doneAt"), o.optInt("rating").coerceIn(0, 5),
+                parseMsgs(o.opt("msgs")), o.optLong("due"), o.optString("pay", "cash").ifEmpty { "cash" },
             )
         }
     }
+}
+
+/** Firebase POST stores messages as {pushKey: msg}; keys sort by time. Arrays are accepted too. */
+fun parseMsgs(v: Any?): List<Msg> {
+    fun one(m: JSONObject?) = m?.let { Msg(it.optString("from"), it.optString("t"), it.optLong("time")) }
+    val list = when (v) {
+        is JSONObject -> v.keys().asSequence().mapNotNull { one(v.optJSONObject(it)) }.toList()
+        is JSONArray -> (0 until v.length()).mapNotNull { one(v.optJSONObject(it)) }
+        else -> emptyList()
+    }
+    return list.filter { it.t.isNotBlank() }.sortedBy { it.time }
 }
 
 fun itemsJson(items: List<Item>): JSONArray =
@@ -133,6 +155,16 @@ class OrderStore(private val prefs: SharedPreferences) {
             ok(w); return
         }
         throw Conflict("Заказ только что изменился, попробуйте ещё раз")
+    }
+
+    fun addMsg(id: String, m: Msg) {
+        val j = JSONObject().put("from", m.from).put("t", m.t).put("time", m.time)
+        if (shared) ok(req("POST", "/orders/" + enc(id) + "/msgs", j.toString()))
+        else {
+            val all = local(); val cur = all.optJSONObject(id) ?: throw Conflict("Заказ уже отменён")
+            val box = cur.optJSONObject("msgs") ?: JSONObject().also { cur.put("msgs", it) }
+            box.put("m" + System.nanoTime(), j); saveLocal(all)
+        }
     }
 
     fun delete(id: String) {

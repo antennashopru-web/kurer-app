@@ -92,6 +92,24 @@ class Watcher : Service() {
         fun seenNew(ctx: Context): Set<String> = ctx.getSharedPreferences("kurer", 0).getStringSet("seen_new", null) ?: emptySet()
         fun saveSeenNew(ctx: Context, s: Set<String>) { ctx.getSharedPreferences("kurer", 0).edit().putStringSet("seen_new", HashSet(s)).apply() }
 
+        /** Messages to me from the other side. */
+        fun incoming(o: Order) = o.msgs.filter { it.from != ROLE }
+
+        fun seenMsgs(ctx: Context): JSONObject =
+            try { JSONObject(ctx.getSharedPreferences("kurer", 0).getString("seen_msgs", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
+        fun saveSeenMsgs(ctx: Context, o: JSONObject) { ctx.getSharedPreferences("kurer", 0).edit().putString("seen_msgs", o.toString()).apply() }
+
+        /** Returns new incoming messages per order and marks them as seen. First sight of an order counts as seen. */
+        fun takeNewMsgs(ctx: Context, orders: List<Order>): List<Pair<Order, Msg>> {
+            val seen = seenMsgs(ctx); val out = mutableListOf<Pair<Order, Msg>>()
+            orders.forEach { o ->
+                val inc = incoming(o); val was = seen.optInt(o.id, -1)
+                if (was >= 0 && inc.size > was) inc.drop(was).forEach { out += o to it }
+                seen.put(o.id, inc.size)
+            }
+            saveSeenMsgs(ctx, seen); return out
+        }
+
         fun statusText(o: Order) = when (o.step) {
             1 -> if (o.courierName.isEmpty()) "Курьер принял заказ" else "Курьер ${o.courierName} принял заказ"
             2 -> "Курьер покупает: ${o.what}"
@@ -156,7 +174,9 @@ class Watcher : Service() {
             Notes.alert(this, o.id, "Новый заказ №${o.num}" + (if (o.budget > 0) " · до ${o.budget} ₽" else ""), "${o.what}\n📍 ${o.addr}")
         }
         saveSeenNew(this, fresh.map { it.id }.toSet())
-        val mine = all.count { it.step in 1..3 && it.courierId == me }
+        val myOrders = all.filter { it.step in 1..3 && it.courierId == me }
+        if (!appVisible) takeNewMsgs(this, myOrders).forEach { (o, m) -> Notes.alert(this, o.id + "m" + m.time, "Клиент, заказ №${o.num}", m.t) }
+        val mine = myOrders.size
         show("Смена открыта", "Новых заказов: ${fresh.size} · у вас в работе: $mine")
     }
 
@@ -171,6 +191,9 @@ class Watcher : Service() {
             seen.put(o.id, o.step)
         }
         saveSeenSteps(this, seen)
+        if (!appVisible) takeNewMsgs(this, mine.filter { it.step < 4 }).forEach { (o, m) ->
+            Notes.alert(this, o.id + "m" + m.time, (if (o.courierName.isEmpty()) "Курьер" else "Курьер ${o.courierName}") + ", заказ №${o.num}", m.t)
+        }
         val active = mine.filter { it.step < 4 }.sortedByDescending { it.time }
         if (active.isEmpty()) { finish(); return }
         val o = active.first()
