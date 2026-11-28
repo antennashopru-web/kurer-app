@@ -1,13 +1,13 @@
 {
   "client": {
-    "code": 8,
-    "name": "1.4",
+    "code": 9,
+    "name": "1.4.1",
     "notes": "Обновления прямо из приложения",
     "url": "https://raw.githubusercontent.com/antennashopru-web/kurer-app/claude/project-thread-jec4wp/updates/kurer-client.apk"
   },
   "courier": {
-    "code": 8,
-    "name": "1.4",
+    "code": 9,
+    "name": "1.4.1",
     "notes": "Обновления прямо из приложения",
     "url": "https://raw.githubusercontent.com/antennashopru-web/kurer-app/claude/project-thread-jec4wp/updates/kurer-courier.apk"
   }

@@ -64,7 +64,7 @@ public class AppTest {
     assertNotNull("update must be offered to version 7", info);
     System.out.println("UPDATE " + info.getCode() + " " + info.getUrl());
     assertTrue(info.getUrl().endsWith("kurer-" + role + ".apk"));
-    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 8;
+    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 9;
     assertNull("no update when already on the latest", Updater.INSTANCE.check(ctx));
     // download (package check needs a real parser, so only size + install intent are verified here)
     java.io.File f = Updater.INSTANCE.apkFile(ctx);

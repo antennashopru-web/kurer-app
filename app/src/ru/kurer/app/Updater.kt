@@ -15,13 +15,19 @@ import java.net.URL
 
 /**
  * In-app updates for APKs installed outside a store.
- * The app reads [UPDATE_URL]; it lists the latest version of each app:
+ * The app reads update.json from [UPDATE_URLS]; it lists the latest version of each app:
  * {"client": {"code": 8, "name": "1.4", "url": "https://…/kurer-client.apk", "notes": "…"}, "courier": {…}}
  * A newer "code" than the installed versionCode means an update is offered.
  * The download is installed by the system installer, which checks that it is signed with the same key.
  */
 object Updater {
-    const val UPDATE_URL = "https://raw.githubusercontent.com/antennashopru-web/kurer-app/claude/project-thread-jec4wp/updates/update.json"
+    private const val RAW = "https://raw.githubusercontent.com/antennashopru-web/kurer-app"
+    /**
+     * Where to look, in order. "main" is the permanent home; the working branch is a fallback
+     * until main exists. update.json may also name a new address in "update_url" (saved and tried
+     * first next time), so the location can move later without leaving installed phones behind.
+     */
+    val UPDATE_URLS = listOf("$RAW/main/updates/update.json", "$RAW/claude/project-thread-jec4wp/updates/update.json")
     const val MIME = "application/vnd.android.package-archive"
 
     class Info(val code: Int, val name: String, val url: String, val notes: String)
@@ -36,7 +42,15 @@ object Updater {
 
     /** Blocking. Returns the newer version, or null when this one is the latest. */
     fun check(ctx: Context): Info? {
-        val j = JSONObject(get(UPDATE_URL + "?t=" + System.currentTimeMillis() / 60000)).optJSONObject(ROLE) ?: return null
+        val prefs = ctx.getSharedPreferences("kurer", 0)
+        val urls = (listOfNotNull(prefs.getString("upd_url", null)) + UPDATE_URLS).distinct()
+        var root: JSONObject? = null; var err: Exception? = null
+        for (u in urls) {
+            try { root = JSONObject(get(u + "?t=" + System.currentTimeMillis() / 60000)); break } catch (e: Exception) { err = e }
+        }
+        if (root == null) throw err ?: RuntimeException("нет адреса обновлений")
+        root.optString("update_url").takeIf { it.startsWith("https://") }?.let { prefs.edit().putString("upd_url", it).apply() }
+        val j = root.optJSONObject(ROLE) ?: return null
         val info = Info(j.optInt("code"), j.optString("name"), j.optString("url"), j.optString("notes"))
         ctx.getSharedPreferences("kurer", 0).edit().putLong("upd_checked", System.currentTimeMillis()).apply()
         return if (info.code > installedCode(ctx) && info.url.startsWith("https://")) info else null
