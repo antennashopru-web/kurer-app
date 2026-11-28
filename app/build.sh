@@ -24,12 +24,16 @@ cat > $B/AndroidManifest.xml <<XML
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
   <application android:label="$LABEL" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity android:name="ru.kurer.app.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTop">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
     <provider android:name="ru.kurer.app.ApkProvider" android:authorities="$PKG.apk" android:exported="false" android:grantUriPermissions="true"/>
     <service android:name="ru.kurer.app.Watcher" android:exported="false" android:foregroundServiceType="dataSync"/>
+    <receiver android:name="ru.kurer.app.BootReceiver" android:exported="false">
+      <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+    </receiver>
   </application>
 </manifest>
 XML

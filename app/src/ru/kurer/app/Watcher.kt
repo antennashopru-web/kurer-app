@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -142,6 +143,7 @@ class Watcher : Service() {
                     .invoke(this, Notes.ID_ONGOING, ongoing(first, "Проверяю заказы…"), 1 /* FOREGROUND_SERVICE_TYPE_DATA_SYNC */)
             } else startForeground(Notes.ID_ONGOING, ongoing(first, "Проверяю заказы…"))
         } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
+        prefs().edit().putBoolean("watching", true).apply()
         if (!running) { running = true; h.post(loop) }
         return START_STICKY
     }
@@ -214,7 +216,20 @@ class Watcher : Service() {
 
     private fun finish() {
         running = false
+        prefs().edit().putBoolean("watching", false).apply()
         @Suppress("DEPRECATION") stopForeground(true)
         stopSelf()
+    }
+}
+
+/**
+ * After a phone restart or an app update Android does not bring the watcher back by itself:
+ * start it again if a courier's shift is open or a client's order was being watched.
+ */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent?) {
+        val p = ctx.getSharedPreferences("kurer", 0)
+        val want = if (ROLE == "courier") p.getBoolean("shift", false) else p.getBoolean("watching", false)
+        if (want) Watcher.start(ctx)
     }
 }

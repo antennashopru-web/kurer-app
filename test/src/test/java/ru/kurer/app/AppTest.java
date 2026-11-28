@@ -79,6 +79,38 @@ public class AppTest {
     System.out.println("UPDATE OK");
   }
 
+  /** Fixes from the audit: errands stay one item, order numbers, ghost orders, form kept on rotation. */
+  @Test public void audit() throws Exception {
+    assertEquals(1, OrdersKt.parseItems("Забери посылку и привези: ул. Ленина, 5").size());
+    assertEquals(2, OrdersKt.parseItems("Купи хлеб и мороженое").size());
+    String n = OrdersKt.newOrderNum(); assertEquals(6, n.length()); assertTrue(n.matches("[1-9][0-9]{5}"));
+    Context ctx = RuntimeEnvironment.getApplication();
+    putOrders(ctx, new JSONObject()
+      .put("ok", new JSONObject("{\"num\":\"1\",\"what\":\"Купи хлеб\",\"addr\":\"ул. 1\",\"step\":0}"))
+      .put("ghost", new JSONObject("{\"rating\":5}")));
+    OrderStore st = new OrderStore(ctx.getSharedPreferences("kurer", 0));
+    assertEquals("ghost order is hidden", 1, st.all().size());
+    putOrders(ctx, new JSONObject());
+    String role = (String) Class.forName("ru.kurer.app.RoleKt").getField("ROLE").get(null);
+    if (role.equals("client")) {
+      ActivityController<MainActivity> ctl = Robolectric.buildActivity(MainActivity.class).setup(); settle();
+      View root = ctl.get().findViewById(android.R.id.content);
+      List<EditText> f = all(root, EditText.class);
+      f.get(0).setText("Купи сыр, молоко");
+      android.os.Bundle b = new android.os.Bundle();
+      ctl.saveInstanceState(b).pause().stop().destroy();
+      ActivityController<MainActivity> ctl2 = Robolectric.buildActivity(MainActivity.class).setup(b); settle();
+      List<EditText> f2 = all(ctl2.get().findViewById(android.R.id.content), EditText.class);
+      assertEquals("form text survives rotation", "Купи сыр, молоко", f2.get(0).getText().toString());
+    } else {
+      ActivityController<MainActivity> ctl = Robolectric.buildActivity(MainActivity.class).setup(); settle();
+      android.os.Bundle b = new android.os.Bundle();
+      ctl.saveInstanceState(b).pause().stop().destroy();
+      Robolectric.buildActivity(MainActivity.class).setup(b); settle(); // courier screen restores without the client form
+    }
+    System.out.println("AUDIT OK");
+  }
+
   @Test public void run() throws Exception {
     String role = (String) Class.forName("ru.kurer.app.RoleKt").getField("ROLE").get(null);
     Context ctx = RuntimeEnvironment.getApplication();
