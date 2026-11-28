@@ -83,6 +83,10 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var dbBanner: View
+    private lateinit var updBanner: TextView
+    private var update: Updater.Info? = null
+    private var downloading = false
+    private var pendingInstall = false
     private var heroTitle: TextView? = null
     private var heroSub: TextView? = null
     private var shiftBtn: TextView? = null
@@ -157,7 +161,65 @@ class MainActivity : Activity() {
         recreate()
     }
 
-    override fun onResume() { super.onResume(); Watcher.appVisible = true; polling = true; tick() }
+    override fun onResume() {
+        super.onResume(); Watcher.appVisible = true; polling = true; tick()
+        if (pendingInstall && Updater.canInstall(this)) { pendingInstall = false; install() }
+        else if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 3 * 3600_000L) checkUpdate(false)
+    }
+
+    // ---------------- updates ----------------
+
+    private fun checkUpdate(manual: Boolean) {
+        io.execute {
+            val r = try { Result.success(Updater.check(this)) } catch (e: Exception) { Result.failure(e) }
+            ui.post {
+                val info = r.getOrNull()
+                if (info != null) { update = info; showUpdBanner() }
+                if (manual) toast(when {
+                    r.isFailure -> "Не удалось проверить обновления. Проверьте интернет."
+                    info == null -> "У вас последняя версия ${Updater.installedName(this)}"
+                    else -> "Доступна версия ${info.name}"
+                })
+            }
+        }
+    }
+
+    private fun showUpdBanner(text: String? = null) {
+        val u = update ?: return
+        updBanner.visibility = View.VISIBLE
+        updBanner.text = text ?: ("⬆ Доступна новая версия ${u.name}" + (if (u.notes.isNotEmpty()) "\n${u.notes}" else "") + "\nНажмите, чтобы обновить")
+    }
+
+    private fun startUpdate() {
+        val u = update ?: return
+        if (downloading) return
+        val f = Updater.apkFile(this)
+        @Suppress("DEPRECATION")
+        val ready = f.exists() && packageManager.getPackageArchiveInfo(f.path, 0)?.versionCode == u.code
+        if (ready) { install(); return }
+        downloading = true; showUpdBanner("⬇ Скачиваю обновление ${u.name}…")
+        io.execute {
+            val err = try { Updater.download(this, u) { p -> ui.post { showUpdBanner("⬇ Скачиваю обновление ${u.name}… $p%") } }; null } catch (e: Exception) { e.message ?: "ошибка" }
+            ui.post {
+                downloading = false
+                if (err != null) { showUpdBanner("⚠ Не удалось скачать обновление ($err). Нажмите, чтобы попробовать ещё раз"); return@post }
+                showUpdBanner("✓ Обновление ${u.name} скачано. Нажмите, чтобы установить")
+                install()
+            }
+        }
+    }
+
+    private fun install() {
+        if (!Updater.canInstall(this)) {
+            dialog().setTitle("Разрешите установку обновлений")
+                .setMessage("Android попросит один раз разрешить этому приложению устанавливать обновления. Включите переключатель и вернитесь назад.")
+                .setPositiveButton("Открыть настройки") { _, _ -> pendingInstall = true; open(Updater.allowInstallsIntent(this)) }
+                .setNegativeButton("Позже", null).show()
+            return
+        }
+        open(Updater.installIntent(this, Updater.apkFile(this)))
+    }
+
     override fun onPause() { super.onPause(); Watcher.appVisible = false; polling = false; ui.removeCallbacks(tickR) }
 
     private fun askNotificationPermission() {
@@ -313,6 +375,11 @@ class MainActivity : Activity() {
             background = round(c.warn, 16); setPadding(dp(14), dp(12), dp(14), dp(12)); setOnClickListener { openSettings() }
         }
         root.addView(dbBanner)
+        updBanner = text("", 14f, c.onAccent, true).apply {
+            background = grad(intArrayOf(c.accent, c.accent2), 16, GradientDrawable.Orientation.LEFT_RIGHT)
+            setPadding(dp(14), dp(12), dp(14), dp(12)); visibility = View.GONE; setOnClickListener { startUpdate() }
+        }
+        root.addView(updBanner)
 
         root.addView(hero(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (courier) 190 else 160)))
 
@@ -959,6 +1026,11 @@ class MainActivity : Activity() {
         val url = field("https://…firebasedatabase.app", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI).apply { setText(store.baseUrl) }
         box.addView(labeled("Адрес общей базы заказов", url), full())
         box.addView(text("Адрес Firebase Realtime Database. Он должен быть одинаковым в приложении клиента и курьера. Пусто — заказы хранятся только на этом телефоне.", 13f, c.muted))
+        box.addView(hbox(10).apply {
+            setGravity(Gravity.CENTER_VERTICAL)
+            addView(text("Версия ${Updater.installedName(this@MainActivity)}", 14f, c.muted, true), weight())
+            addView(ghost("Проверить обновления", c.link) { checkUpdate(true) })
+        }, full())
         val d = dialog()
             .setTitle(if (first) "Давайте познакомимся" else "Настройки")
             .setView(ScrollView(this).apply { addView(box) })

@@ -158,11 +158,23 @@ class Watcher : Service() {
         override fun run() {
             if (!running) return
             try { if (ROLE == "courier") checkCourier() else checkClient() } catch (e: Exception) { }
+            checkUpdateDaily()
             if (running) h.postDelayed(this, if (store.shared) 10_000L else 5_000L)
         }
     }
 
     private fun prefs() = getSharedPreferences("kurer", 0)
+
+    /** While the app sits in the background for hours (a courier's shift), tell about a new version once. */
+    private fun checkUpdateDaily() {
+        if (System.currentTimeMillis() - prefs().getLong("upd_checked", 0) < 6 * 3600_000L) return
+        try {
+            val u = Updater.check(this) ?: return
+            if (prefs().getInt("upd_notified", 0) == u.code) return
+            prefs().edit().putInt("upd_notified", u.code).apply()
+            Notes.alert(this, "update", "Доступна новая версия ${u.name}", "Откройте приложение и нажмите «Обновить»." + if (u.notes.isNotEmpty()) "\n" + u.notes else "")
+        } catch (e: Exception) { prefs().edit().putLong("upd_checked", System.currentTimeMillis()).apply() }
+    }
 
     private fun checkCourier() {
         if (!prefs().getBoolean("shift", false)) { finish(); return }

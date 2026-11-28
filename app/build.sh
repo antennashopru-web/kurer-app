@@ -16,17 +16,19 @@ printf 'package ru.kurer.app\nconst val ROLE = "%s"\n' "$ROLE" > $B/gen/Role.kt
 python3 $K/icon.py "$ROLE" "$COLOR" $B/res
 cat > $B/AndroidManifest.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$PKG" android:versionCode="7" android:versionName="1.3">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$PKG" android:versionCode="${VERSION_CODE:-8}" android:versionName="${VERSION_NAME:-1.4}">
   <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.VIBRATE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <application android:label="$LABEL" android:icon="@mipmap/ic_launcher" android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
     <activity android:name="ru.kurer.app.MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize" android:launchMode="singleTop">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>
+    <provider android:name="ru.kurer.app.ApkProvider" android:authorities="$PKG.apk" android:exported="false" android:grantUriPermissions="true"/>
     <service android:name="ru.kurer.app.Watcher" android:exported="false" android:foregroundServiceType="dataSync"/>
   </application>
 </manifest>
