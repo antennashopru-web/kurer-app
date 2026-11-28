@@ -84,8 +84,15 @@ fun parseMsgs(v: Any?): List<Msg> {
 fun itemsJson(items: List<Item>): JSONArray =
     JSONArray().apply { items.forEach { put(JSONObject().put("t", it.t).put("ok", it.ok)) } }
 
+/** Order numbers people read out on the phone: 6 random digits, so two orders almost never share one. */
+fun newOrderNum(): String = (100000 + java.security.SecureRandom().nextInt(900000)).toString()
+
+/** An errand ("забери посылку и привези") is one task, not a shopping list to split on "и". */
+private val ERRAND = Regex("^\\s*(забери|заберите|забрать|привези|привезите|отвези|отвезите|отнеси|отнесите|доставь|доставьте|передай|передайте)(?=[\\s:,.]|$)", RegexOption.IGNORE_CASE)
+
 /** "Купи хлеб и мороженое" -> [хлеб, мороженое] */
 fun parseItems(text: String): List<Item> {
+    if (ERRAND.containsMatchIn(text)) return listOf(Item(text.trim().trimEnd(':', ' '), false))
     val body = text.replace(Regex("^\\s*(купи(те)?|купить|принеси(те)?)\\s+", RegexOption.IGNORE_CASE), "")
     return body.split(Regex("\\s*(?:,|;|\\n|\\s+и\\s+)\\s*", RegexOption.IGNORE_CASE))
         .map { it.trim() }.filter { it.isNotEmpty() }.map { Item(it, false) }
@@ -114,16 +121,17 @@ class OrderStore(private val prefs: SharedPreferences) {
 
     fun all(): List<Order> {
         val root: JSONObject = if (shared) parse(ok(req("GET", "/orders", null)).body) else local()
-        return root.keys().asSequence().mapNotNull { k -> root.optJSONObject(k)?.let { Order.fromJson(k, it) } }.toList()
+        return root.keys().asSequence().mapNotNull { k -> root.optJSONObject(k)?.let { Order.fromJson(k, it) } }
+            .filter { it.what.isNotBlank() && it.addr.isNotBlank() }.toList()
     }
 
     fun add(o: Order) {
-        if (shared) ok(req("POST", "/orders", o.toJson().toString()))
+        if (shared) ok(req("POST", "/orders", serverTime(o.toJson(), "time").toString()))
         else saveLocal(local().put("l" + System.currentTimeMillis(), o.toJson()))
     }
 
     fun patch(id: String, data: JSONObject) {
-        if (shared) ok(req("PATCH", "/orders/" + enc(id), data.toString()))
+        if (shared) ok(req("PATCH", "/orders/" + enc(id), serverTime(JSONObject(data.toString()), "doneAt").toString()))
         else {
             val all = local(); val cur = all.optJSONObject(id) ?: return
             data.keys().forEach { cur.put(it, data.get(it)) }
@@ -159,7 +167,7 @@ class OrderStore(private val prefs: SharedPreferences) {
 
     fun addMsg(id: String, m: Msg) {
         val j = JSONObject().put("from", m.from).put("t", m.t).put("time", m.time)
-        if (shared) ok(req("POST", "/orders/" + enc(id) + "/msgs", j.toString()))
+        if (shared) ok(req("POST", "/orders/" + enc(id) + "/msgs", serverTime(JSONObject(j.toString()), "time").toString()))
         else {
             val all = local(); val cur = all.optJSONObject(id) ?: throw Conflict("Заказ уже отменён")
             val box = cur.optJSONObject("msgs") ?: JSONObject().also { cur.put("msgs", it) }
@@ -182,6 +190,12 @@ class OrderStore(private val prefs: SharedPreferences) {
             else -> "сервер ответил ${r.code}"
         }
     } catch (e: Exception) { "нет связи с этим адресом" }
+
+    /** Firebase fills {".sv":"timestamp"} with its own clock, so a phone with wrong time can't misplace an order. */
+    private fun serverTime(j: JSONObject, key: String): JSONObject {
+        if (j.optLong(key) > 0) j.put(key, JSONObject().put(".sv", "timestamp"))
+        return j
+    }
 
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
     private fun parse(b: String) = if (b.isBlank() || b.trim() == "null") JSONObject() else JSONObject(b)

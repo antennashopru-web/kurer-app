@@ -63,7 +63,12 @@ class Palette(courier: Boolean, val dark: Boolean) {
 class MainActivity : Activity() {
     private val courier = ROLE == "courier"
     private lateinit var c: Palette
+    /** Writes and other user actions. */
     private val io = Executors.newSingleThreadExecutor()
+    /** List loads: their own thread, at most one in flight, so a slow network can't pile them up in front of writes. */
+    private val net = Executors.newSingleThreadExecutor()
+    private var loading = false
+    private var loadAgain = false
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var prefs: SharedPreferences
     private lateinit var store: OrderStore
@@ -83,6 +88,8 @@ class MainActivity : Activity() {
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var dbBanner: View
+    /** Warns when notifications are off or the phone may stop the app in the background. */
+    private lateinit var alertBanner: TextView
     private lateinit var updBanner: TextView
     private var update: Updater.Info? = null
     private var downloading = false
@@ -101,11 +108,14 @@ class MainActivity : Activity() {
     private var formCard: View? = null
     private var addrChips: LinearLayout? = null
     private var due = 0L
+    private var dueChip = 0
     private var pay = "cash"
     private var dueChips: List<TextView> = emptyList()
     private var payChips: List<TextView> = emptyList()
     /** Unsent chat text per order, kept across list rebuilds. */
     private val drafts = HashMap<String, String>()
+    /** Orders whose whole chat history is shown, not only the last messages. */
+    private val openChats = HashSet<String>()
     private var focusedChat: String? = null
     private var tab = 0
     private var tabChosen = false
@@ -137,12 +147,39 @@ class MainActivity : Activity() {
         setContentView(buildScreen())
         prefs.getString("addr", null)?.let { fAddr?.setText(it) }
         prefs.getString("phone", null)?.let { fPhone?.setText(it) }
+        state?.let { restoreState(it) }
         askNotificationPermission()
         if (courier) {
             if (myName.isEmpty()) ui.post { openSettings(first = true) }
             else if (shift) Watcher.start(this)
             updateShift()
         }
+    }
+
+    /** The screen is rebuilt on rotation and theme switch: keep what the person typed. */
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putString("f_what", fWhat?.text?.toString()); out.putString("f_addr", fAddr?.text?.toString())
+        out.putString("f_phone", fPhone?.text?.toString()); out.putString("f_budget", fBudget?.text?.toString())
+        out.putString("f_note", fNote?.text?.toString())
+        out.putLong("f_due", due); out.putInt("f_due_chip", dueChip); out.putString("f_pay", pay)
+        out.putInt("tab", tab); out.putBoolean("tab_chosen", tabChosen)
+        out.putString("drafts", JSONObject(drafts as Map<*, *>).toString())
+        out.putStringArrayList("open_chats", ArrayList(openChats))
+    }
+
+    private fun restoreState(st: Bundle) {
+        if (!courier) {
+            st.getString("f_what")?.let { fWhat?.setText(it) }; st.getString("f_addr")?.let { fAddr?.setText(it) }
+            st.getString("f_phone")?.let { fPhone?.setText(it) }; st.getString("f_budget")?.let { fBudget?.setText(it) }
+            st.getString("f_note")?.let { fNote?.setText(it) }
+            val d = st.getLong("f_due", 0L); val chip = st.getInt("f_due_chip", 0)
+            if (d > System.currentTimeMillis() && chip > 0) setDue(d, chip) else setDue(0L, 0)
+            st.getString("f_pay")?.let { k -> if (k in PAY) { pay = k; markChips(payChips, PAY.keys.indexOf(k)) } }
+        }
+        tabChosen = st.getBoolean("tab_chosen", false); selectTab(st.getInt("tab", 0))
+        try { val j = JSONObject(st.getString("drafts") ?: "{}"); j.keys().forEach { drafts[it] = j.getString(it) } } catch (e: Exception) { }
+        st.getStringArrayList("open_chats")?.let { openChats += it }
     }
 
     /** "system" (default) follows the phone setting; "light" / "dark" are forced. */
@@ -162,7 +199,7 @@ class MainActivity : Activity() {
     }
 
     override fun onResume() {
-        super.onResume(); Watcher.appVisible = true; polling = true; tick()
+        super.onResume(); Watcher.appVisible = true; polling = true; tick(); updateAlerts()
         if (pendingInstall && Updater.canInstall(this)) { pendingInstall = false; install() }
         else if (System.currentTimeMillis() - prefs.getLong("upd_checked", 0) > 3 * 3600_000L) checkUpdate(false)
     }
@@ -231,6 +268,37 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun notificationsOn(): Boolean = try {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+        if (Build.VERSION.SDK_INT >= 24) nm.javaClass.getMethod("areNotificationsEnabled").invoke(nm) as Boolean else true
+    } catch (e: Exception) { true }
+
+    private fun batteryFree(): Boolean = Build.VERSION.SDK_INT < 23 ||
+        (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    /** Shown at the top of the screen, re-checked every time the app comes back. */
+    private fun updateAlerts() {
+        if (!::alertBanner.isInitialized) return
+        val needWatch = if (courier) shift else mine(orders).any { it.step < 4 }
+        when {
+            !notificationsOn() -> {
+                alertBanner.text = if (courier) "⚠ Уведомления выключены: вы не узнаете о новых заказах, пока приложение свёрнуто. Нажмите, чтобы включить."
+                                   else "⚠ Уведомления выключены: вы не узнаете, когда курьер примет заказ. Нажмите, чтобы включить."
+                alertBanner.setOnClickListener {
+                    open(Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE", packageName)
+                        .putExtra("app_package", packageName).putExtra("app_uid", applicationInfo.uid))
+                }
+                alertBanner.visibility = View.VISIBLE
+            }
+            courier && needWatch && !batteryFree() -> {
+                alertBanner.text = "Телефон может выключать приложение в фоне, и заказы будут приходить с опозданием. Нажмите и выберите для «${applicationInfo.loadLabel(packageManager)}» «Не экономить заряд». На Xiaomi также включите «Автозапуск»."
+                alertBanner.setOnClickListener { open(Intent("android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS")) }
+                alertBanner.visibility = View.VISIBLE
+            }
+            else -> alertBanner.visibility = View.GONE
+        }
+    }
+
     private val tickR = Runnable { tick() }
     private fun tick() {
         if (!polling) return
@@ -240,13 +308,15 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        if (loading) { loadAgain = true; return }
+        loading = true; loadAgain = false
         val gen = writeGen
-        io.execute {
-            try {
-                val all = store.all()
-                ui.post { if (gen == writeGen) onOrders(all, null) }
-            } catch (e: Exception) {
-                ui.post { if (gen == writeGen) onOrders(null, "нет интернета или база недоступна") }
+        net.execute {
+            val r = try { Result.success(store.all()) } catch (e: Exception) { Result.failure(e) }
+            ui.post {
+                loading = false
+                if (gen == writeGen) onOrders(r.getOrNull(), if (r.isFailure) "нет интернета или база недоступна" else null)
+                if (loadAgain || gen != writeGen) refresh()
             }
         }
     }
@@ -375,6 +445,11 @@ class MainActivity : Activity() {
             background = round(c.warn, 16); setPadding(dp(14), dp(12), dp(14), dp(12)); setOnClickListener { openSettings() }
         }
         root.addView(dbBanner)
+
+        alertBanner = text("", 14f, c.ink).apply {
+            background = round(c.warn, 16, c.bad); setPadding(dp(14), dp(12), dp(14), dp(12)); visibility = View.GONE
+        }
+        root.addView(alertBanner)
         updBanner = text("", 14f, c.onAccent, true).apply {
             background = grad(intArrayOf(c.accent, c.accent2), 16, GradientDrawable.Orientation.LEFT_RIGHT)
             setPadding(dp(14), dp(12), dp(14), dp(12)); visibility = View.GONE; setOnClickListener { startUpdate() }
@@ -498,7 +573,7 @@ class MainActivity : Activity() {
     private fun toggleShift() {
         shift = !shift
         if (shift) { Watcher.start(this); toast("Смена открыта") } else { Watcher.stop(this); toast("Смена закрыта") }
-        updateShift()
+        updateShift(); updateAlerts()
     }
 
     private fun categories(): View {
@@ -580,7 +655,7 @@ class MainActivity : Activity() {
     }
 
     private fun setDue(t: Long, chipIdx: Int) {
-        due = t; markChips(dueChips, chipIdx)
+        due = t; dueChip = chipIdx; markChips(dueChips, chipIdx)
         if (chipIdx == 3) dueChips[3].text = "Ко времени: " + hhmm(t) else dueChips[3].text = "Ко времени…"
     }
 
@@ -626,8 +701,8 @@ class MainActivity : Activity() {
             addr.isEmpty() -> { fAddr!!.error = "Укажите адрес"; fAddr!!.requestFocus(); return }
             phoneKey(phone).length < 10 -> { fPhone!!.error = "Укажите телефон полностью, чтобы курьер мог позвонить"; fPhone!!.requestFocus(); return }
         }
-        val items = parseItems(what).ifEmpty { listOf(Item(what, false)) }
-        val o = Order("", (System.currentTimeMillis() / 1000 % 100000).toString().padStart(5, '0'), what, items, addr, phone,
+        val items = parseItems(what).ifEmpty { listOf(Item(what, false)) }  // errands ("забери…") stay one item
+        val o = Order("", newOrderNum(), what, items, addr, phone,
             fBudget!!.text.toString().toIntOrNull() ?: 0, fNote!!.text.toString().trim(), 0, System.currentTimeMillis(), deviceId,
             due = due, pay = pay)
         btn.isEnabled = false; btn.text = "Отправляю…"
@@ -814,8 +889,12 @@ class MainActivity : Activity() {
         if (myActive.isEmpty()) boxMine.addView(empty("Сейчас у вас нет заказов. Возьмите заказ во вкладке «Новые»."))
         myActive.sortedBy { it.time }.forEach { boxMine.addView(courierCard(it), full()) }
 
+        val weekStart = dayStart - 6 * 86_400_000L
+        val doneWeek = orders.filter { it.step == 4 && it.courierId == deviceId && (if (it.doneAt > 0) it.doneAt else it.time) >= weekStart }
         val sum = doneToday.sumOf { it.receipt }
         boxDone.addView(section("Выполнено сегодня · ${doneToday.size}" + if (sum > 0) " · по чекам $sum ₽" else ""))
+        if (doneWeek.isNotEmpty()) boxDone.addView(text("За 7 дней: ${doneWeek.size} заказов" +
+            (doneWeek.sumOf { it.receipt }.let { if (it > 0) " · по чекам $it ₽" else "" }), 14f, c.muted, true))
         if (doneToday.isEmpty()) boxDone.addView(empty("Сегодня пока нет доставленных заказов"))
         val rated = doneToday.filter { it.rating > 0 }
         if (rated.isNotEmpty()) boxDone.addView(text("Средняя оценка: " + String.format("%.1f", rated.map { it.rating }.average()) + " ★ из ${rated.size} оценок", 14f, c.star, true))
@@ -869,7 +948,10 @@ class MainActivity : Activity() {
     private fun chat(o: Order, quick: List<String>): View {
         val box = vbox(8).apply { background = round(c.bg, 16); setPadding(dp(12), dp(12), dp(12), dp(12)) }
         box.addView(label("💬 Чат с " + if (courier) "клиентом" else "курьером"))
-        val shown = o.msgs.takeLast(6)
+        val shown = if (o.id in openChats) o.msgs else o.msgs.takeLast(6)
+        if (o.msgs.size > shown.size) box.addView(text("Показать всю переписку (${o.msgs.size})", 13f, c.link, true).apply {
+            setPadding(0, dp(2), 0, dp(2)); setOnClickListener { openChats += o.id; lastSig = ""; render() }
+        })
         if (shown.isEmpty()) box.addView(text(if (courier) "Напишите клиенту, если чего-то нет или нужна замена" else "Здесь можно написать курьеру", 13f, c.muted))
         shown.forEach { m ->
             val mine = m.from == ROLE
@@ -977,9 +1059,16 @@ class MainActivity : Activity() {
             .setView(box)
             .setPositiveButton("Еду к клиенту") { _, _ ->
                 val sum = input.text.toString().toIntOrNull() ?: 0
-                change(o.id, { it.copy(step = 3, receipt = sum) }, "Клиент знает, что вы в пути") {
-                    store.patch(o.id, JSONObject().put("step", 3).put("receipt", sum))
+                val go = {
+                    change(o.id, { it.copy(step = 3, receipt = sum) }, "Клиент знает, что вы в пути") {
+                        store.patch(o.id, JSONObject().put("step", 3).put("receipt", sum))
+                    }
                 }
+                if (cur.budget > 0 && sum > cur.budget) dialog().setTitle("Чек больше бюджета")
+                    .setMessage("Клиент просил уложиться в ${cur.budget} ₽, а по чеку $sum ₽. Лучше сначала написать клиенту в чат или позвонить. Всё равно отправить?")
+                    .setPositiveButton("Да, отправить") { _, _ -> go() }
+                    .setNegativeButton("Назад", null).show()
+                else go()
             }.setNegativeButton("Назад", null).show()
     }
 
