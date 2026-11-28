@@ -54,6 +54,31 @@ public class AppTest {
   static JSONObject prefsOrders(Context ctx) throws Exception { return new JSONObject(ctx.getSharedPreferences("kurer", 0).getString("local_orders", "{}")); }
   static void putOrders(Context ctx, JSONObject o) { ctx.getSharedPreferences("kurer", 0).edit().putString("local_orders", o.toString()).commit(); }
 
+  /** Real network: reads updates/update.json from GitHub, downloads the APK, checks the install intent. */
+  @Test public void update() throws Exception {
+    Context ctx = RuntimeEnvironment.getApplication();
+    String role = (String) Class.forName("ru.kurer.app.RoleKt").getField("ROLE").get(null);
+    // pretend an old build is installed
+    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 7;
+    Updater.Info info = Updater.INSTANCE.check(ctx);
+    assertNotNull("update must be offered to version 7", info);
+    System.out.println("UPDATE " + info.getCode() + " " + info.getUrl());
+    assertTrue(info.getUrl().endsWith("kurer-" + role + ".apk"));
+    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 8;
+    assertNull("no update when already on the latest", Updater.INSTANCE.check(ctx));
+    // download (package check needs a real parser, so only size + install intent are verified here)
+    java.io.File f = Updater.INSTANCE.apkFile(ctx);
+    try (java.io.InputStream in = new java.net.URL(info.getUrl()).openStream(); java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { in.transferTo(o); }
+    assertTrue(f.length() > 500_000);
+    android.content.Intent i = Updater.INSTANCE.installIntent(ctx, f);
+    assertEquals("content://" + ctx.getPackageName() + ".apk/update.apk", i.getData().toString());
+    assertEquals("application/vnd.android.package-archive", i.getType());
+    android.content.pm.ProviderInfo pi = new android.content.pm.ProviderInfo(); pi.authority = ctx.getPackageName() + ".apk";
+    org.robolectric.Robolectric.buildContentProvider(ApkProvider.class).create(pi);
+    try (android.os.ParcelFileDescriptor pfd = ctx.getContentResolver().openFileDescriptor(i.getData(), "r")) { assertEquals(f.length(), pfd.getStatSize()); }
+    System.out.println("UPDATE OK");
+  }
+
   @Test public void run() throws Exception {
     String role = (String) Class.forName("ru.kurer.app.RoleKt").getField("ROLE").get(null);
     Context ctx = RuntimeEnvironment.getApplication();
