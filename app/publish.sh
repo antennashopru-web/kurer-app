@@ -5,7 +5,7 @@
 set -e
 CODE=$1; NAME=$2; NOTES=$3
 HERE=$(cd "$(dirname "$0")" && pwd); REPO=$(dirname "$HERE"); K=/home/claude/kt
-BRANCH=${BRANCH:-claude/project-thread-jec4wp}  # set BRANCH=main once main exists
+BRANCH=${BRANCH:-main}
 RAW=https://raw.githubusercontent.com/antennashopru-web/kurer-app/$BRANCH/updates
 VERSION_CODE=$CODE VERSION_NAME=$NAME $K/build.sh client  ru.kurer.client  "Курьер: заказ"  "#5B3DF5"
 VERSION_CODE=$CODE VERSION_NAME=$NAME $K/build.sh courier ru.kurer.courier "Курьер: работа" "#C6F24E"
