@@ -2,13 +2,18 @@ package ru.kurer.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.app.TimePickerDialog
 import android.text.Editable
 import android.text.TextWatcher
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,6 +25,7 @@ import android.os.Looper
 import android.os.Vibrator
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -124,6 +130,11 @@ class MainActivity : Activity() {
     private var formSection: View? = null
     private lateinit var ordersSection: LinearLayout
     private val courierBoxes = mutableListOf<LinearLayout>()
+    /** Illustrations from assets, decoded once. */
+    private val bitmaps = HashMap<String, Bitmap?>()
+    /** Cards that already played their entry animation. */
+    private val entered = HashSet<String>()
+    private var onboarding: Dialog? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Int) = v * resources.displayMetrics.density
@@ -150,11 +161,16 @@ class MainActivity : Activity() {
         state?.let { restoreState(it) }
         askNotificationPermission()
         if (courier) {
-            if (myName.isEmpty()) ui.post { openSettings(first = true) }
-            else if (shift) Watcher.start(this)
+            if (shift && myName.isNotEmpty()) Watcher.start(this)
             updateShift()
         }
+        ui.post {
+            if (!prefs.getBoolean("onboarded", false)) showOnboarding()
+            else if (courier && myName.isEmpty()) openSettings(first = true)
+        }
     }
+
+    override fun onDestroy() { onboarding?.dismiss(); onboarding = null; super.onDestroy() }
 
     /** The screen is rebuilt on rotation and theme switch: keep what the person typed. */
     override fun onSaveInstanceState(out: Bundle) {
@@ -395,11 +411,13 @@ class MainActivity : Activity() {
         text = label; setAllCaps(false); textSize = 16f; setTypeface(typeface, Typeface.BOLD)
         setTextColor(c.onAccent); background = grad(intArrayOf(c.accent, c.accent2), 16, GradientDrawable.Orientation.LEFT_RIGHT)
         stateListAnimator = null; minHeight = dp(52); setOnClickListener { onClick() }
+        pressable(this)
     }
 
     private fun ghost(label: String, color: Int = c.muted, onClick: () -> Unit) = Button(this).apply {
         text = label; setAllCaps(false); textSize = 15f; setTextColor(color)
         background = round(Color.TRANSPARENT, 14, c.line); stateListAnimator = null; minHeight = dp(46); setOnClickListener { onClick() }
+        pressable(this)
     }
 
     private fun label(s: String) = text(s.uppercase(), 12f, c.muted, true).apply { letterSpacing = 0.05f }
@@ -418,6 +436,42 @@ class MainActivity : Activity() {
 
     private fun dialog() = AlertDialog.Builder(this,
         if (c.dark) android.R.style.Theme_Material_Dialog_Alert else android.R.style.Theme_Material_Light_Dialog_Alert)
+
+    /** An illustration from assets (null if missing). */
+    private fun img(name: String): Bitmap? = bitmaps.getOrPut(name) {
+        try { assets.open("$name.jpg").use { BitmapFactory.decodeStream(it) } } catch (e: Exception) {
+            // fallback: read the file straight from the APK (also how the tests find it)
+            try { javaClass.classLoader?.getResourceAsStream("assets/$name.jpg")?.use { BitmapFactory.decodeStream(it) } } catch (e2: Exception) { null }
+        }
+    }
+
+    /** Illustration on a white rounded plate: the pictures are drawn on white, so they look right in both themes. */
+    private fun art(name: String, radius: Int = 18) = ImageView(this).apply {
+        img(name)?.let { setImageBitmap(it) }
+        scaleType = ImageView.ScaleType.CENTER_CROP; adjustViewBounds = true
+        background = round(Color.WHITE, radius); clipToOutline = true
+    }
+
+    /** Small "press" feedback: the view shrinks a little under the finger. */
+    private fun <T : View> pressable(v: T): T {
+        v.setOnTouchListener { x, e ->
+            when (e.action) {
+                MotionEvent.ACTION_DOWN -> x.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> x.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+            }
+            false
+        }
+        return v
+    }
+
+    /** Cards slide up and fade in the first time they appear. */
+    private fun enter(v: View, key: String, i: Int = 0): View {
+        if (entered.add(key)) {
+            v.alpha = 0f; v.translationY = dpf(18)
+            v.animate().alpha(1f).translationY(0f).setStartDelay(40L * i.coerceAtMost(6)).setDuration(320).start()
+        }
+        return v
+    }
 
     private fun buildScreen(): View {
         val root = vbox(16).apply { setPadding(dp(16), dp(14), dp(16), dp(40)) }
@@ -456,7 +510,7 @@ class MainActivity : Activity() {
         }
         root.addView(updBanner)
 
-        root.addView(hero(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (courier) 190 else 160)))
+        root.addView(hero(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(if (courier) 190 else 180)))
 
         if (courier) {
             val stats = hbox(8)
@@ -513,6 +567,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(i: Int) {
+        val changed = i != tab
         tab = i
         tabViews.forEachIndexed { j, t ->
             t.background = if (j == i) grad(intArrayOf(c.accent, c.accent2), 12, GradientDrawable.Orientation.LEFT_RIGHT) else null
@@ -523,30 +578,41 @@ class MainActivity : Activity() {
             formSection?.visibility = if (i == 0) View.VISIBLE else View.GONE
             if (::ordersSection.isInitialized) ordersSection.visibility = if (i == 1) View.VISIBLE else View.GONE
         }
+        if (changed) {
+            val shown = if (courier) courierBoxes.getOrNull(i) else if (i == 0) formSection else if (::ordersSection.isInitialized) ordersSection else null
+            shown?.apply { alpha = 0f; translationY = dpf(10); animate().alpha(1f).translationY(0f).setDuration(220).start() }
+        }
     }
 
     private fun tabLabel(i: Int, n: Int) { tabViews.getOrNull(i)?.text = if (n > 0) "${tabNames[i]} · $n" else tabNames[i] }
 
     private fun hero(): View {
-        val frame = FrameLayout(this).apply { background = grad(c.hero, 22, GradientDrawable.Orientation.TR_BL); clipToOutline = true }
-        try {
-            assets.open("banner-$ROLE.jpg").use { s ->
-                frame.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(BitmapFactory.decodeStream(s)) },
-                    FrameLayout.LayoutParams(-1, -1))
-            }
-        } catch (e: Exception) { /* no banner image bundled: the gradient stays */ }
-        // big ARGEDA "A" mark as decoration
-        frame.addView(text("A", 210f, 0x22FFFFFF, true).apply {
-            includeFontPadding = false; setPadding(0, 0, dp(10), 0)
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        val frame = FrameLayout(this).apply { background = grad(c.hero, 24, GradientDrawable.Orientation.TR_BL); clipToOutline = true }
+        val pic = img("banner-$ROLE")
+        if (pic != null) {
+            frame.addView(ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(pic) }, FrameLayout.LayoutParams(-1, -1))
+            // darken the left side, where the text sits, so it stays readable on any picture
+            frame.addView(View(this).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(if (courier) 0xCC0C0A1C.toInt() else 0xAA2A1690.toInt(), 0x00000000))
+            }, FrameLayout.LayoutParams(-1, -1))
+        } else {
+            // no picture bundled: big ARGEDA "A" mark on the gradient
+            frame.addView(text("A", 210f, 0x22FFFFFF, true).apply {
+                includeFontPadding = false; setPadding(0, 0, dp(10), 0)
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        }
         frame.addView(View(this).apply { background = round(c.lime, 999) },
             FrameLayout.LayoutParams(dp(54), dp(6), Gravity.TOP or Gravity.START).apply { setMargins(dp(18), dp(20), 0, 0) })
         frame.addView(View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x55000000))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0x00000000, 0x66000000))
         }, FrameLayout.LayoutParams(-1, -1))
         val box = vbox(4).apply { setPadding(dp(18), dp(18), dp(18), dp(18)) }
-        heroTitle = text(if (courier) "Смена открыта" else "Купим и привезём\nза час", 24f, Color.WHITE, true)
-        heroSub = text(if (courier) "" else "Напишите, что нужно, курьер сделает", 14f, 0xEEFFFFFF.toInt())
+        heroTitle = text(if (courier) "Смена открыта" else greeting() + "\nКупим и привезём", 24f, Color.WHITE, true).apply {
+            setShadowLayer(dpf(6), 0f, dpf(1), 0x66000000)
+        }
+        heroSub = text(if (courier) "" else "Напишите, что нужно, курьер сделает", 14f, 0xEEFFFFFF.toInt()).apply {
+            setShadowLayer(dpf(4), 0f, dpf(1), 0x66000000); maxWidth = dp(230)
+        }
         box.addView(heroTitle); box.addView(heroSub)
         if (courier) {
             shiftBtn = text("", 15f, c.onAccent, true).apply {
@@ -556,6 +622,10 @@ class MainActivity : Activity() {
         }
         frame.addView(box, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return frame
+    }
+
+    private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Доброе утро!"; in 12..17 -> "Добрый день!"; in 18..22 -> "Добрый вечер!"; else -> "Доброй ночи!"
     }
 
     private fun updateShift() {
@@ -577,21 +647,26 @@ class MainActivity : Activity() {
     }
 
     private fun categories(): View {
+        val box = vbox(10)
+        box.addView(text("Что привезти?", 17f, c.ink, true))
         val row = hbox(8)
-        val tiles = mutableListOf<TextView>()
-        listOf(Triple("🥖", "Продукты", "Купи хлеб и мороженое"), Triple("💊", "Аптека", "Купи в аптеке: "),
-            Triple("📦", "Доставка", "Забери посылку и привези: "), Triple("✍", "Другое", "")).forEach { (icon, name, fill) ->
-            val t = text("$icon\n$name", 13f, c.ink, true).apply {
-                gravity = Gravity.CENTER; setLineSpacing(dpf(2), 1f); background = round(c.card, 18, c.line)
-                setPadding(dp(4), dp(12), dp(4), dp(10))
+        val tiles = mutableListOf<LinearLayout>()
+        listOf(Triple("cat-food", "Продукты", "Купи хлеб и мороженое"), Triple("cat-pharmacy", "Аптека", "Купи в аптеке: "),
+            Triple("cat-parcel", "Посылка", "Забери посылку и привези: "), Triple("cat-other", "Другое", "")).forEach { (pic, name, fill) ->
+            val t = vbox(6).apply {
+                setGravity(Gravity.CENTER_HORIZONTAL); background = round(c.card, 20, c.line); setPadding(dp(6), dp(6), dp(6), dp(10))
+                contentDescription = name
+                addView(art(pic, 16), LinearLayout.LayoutParams(-1, -2))
+                addView(text(name, 13f, c.ink, true).apply { gravity = Gravity.CENTER }, full())
             }
             t.setOnClickListener {
-                tiles.forEach { x -> x.background = round(if (x === t) c.soft else c.card, 18, if (x === t) c.accentInk else c.line) }
+                tiles.forEach { x -> x.background = round(if (x === t) c.soft else c.card, 20, if (x === t) c.accentInk else c.line) }
                 fWhat?.apply { setText(fill); setSelection(text.length); requestFocus() }
             }
-            tiles += t; row.addView(t, weight())
+            tiles += pressable(t); row.addView(t, weight())
         }
-        return row
+        box.addView(row, full())
+        return box
     }
 
     private fun orderForm(): View {
@@ -647,6 +722,7 @@ class MainActivity : Activity() {
 
     private fun chip(s: String, onClick: () -> Unit) = text(s, 14f, c.ink, true).apply {
         background = round(c.field, 999, c.line); setPadding(dp(14), dp(8), dp(14), dp(8)); setOnClickListener { onClick() }
+        pressable(this)
     }
 
     private fun markChips(chips: List<TextView>, sel: Int) = chips.forEachIndexed { i, t ->
@@ -790,17 +866,17 @@ class MainActivity : Activity() {
         tabLabel(1, active.size)
         if (loaded && !tabChosen) { tabChosen = true; if (active.isNotEmpty()) selectTab(1) }
         if (mine.isEmpty()) {
-            list.addView(empty(if (loaded) "Заказов пока нет. Откройте «Новый заказ» и напишите поручение, например «купи хлеб и мороженое»." else "Загружаю ваши заказы…"))
+            list.addView(if (loaded) emptyArt("Заказов пока нет. Откройте «Новый заказ» и напишите поручение, например «купи хлеб и мороженое».") else empty("Загружаю ваши заказы…"), full())
             if (loaded) list.addView(primary("Сделать заказ") { tabChosen = true; selectTab(0) }, full())
             return
         }
         val done = mine.filter { it.step == 4 }
         if (active.isEmpty()) list.addView(empty("Активных заказов нет"))
-        active.forEach { list.addView(clientCard(it), full()) }
+        active.forEachIndexed { i, o -> list.addView(enter(clientCard(o), "c" + o.id, i), full()) }
         if (done.isNotEmpty()) {
             list.addView(section("История · ${done.size}"))
             val shown = if (showAllHistory) done else done.take(3)
-            shown.forEach { list.addView(clientDoneCard(it), full()) }
+            shown.forEachIndexed { i, o -> list.addView(enter(clientDoneCard(o), "d" + o.id, i), full()) }
             if (done.size > shown.size) list.addView(ghost("Показать все (${done.size})") { showAllHistory = true; render() }, full())
         }
     }
@@ -882,22 +958,21 @@ class MainActivity : Activity() {
         listOf(boxNew, boxMine, boxDone).forEach { list.addView(it, full()) }
 
         boxNew.addView(section("Новые заказы" + if (fresh.isNotEmpty()) " · ${fresh.size}" else ""))
-        if (fresh.isEmpty()) boxNew.addView(empty(if (loaded) "Новых заказов нет. Как только клиент отправит поручение, оно появится здесь." else "Загружаю заказы…"))
-        fresh.sortedBy { it.time }.forEach { boxNew.addView(courierCard(it), full()) }
+        if (fresh.isEmpty()) boxNew.addView(if (loaded) emptyArt("Новых заказов нет. Как только клиент отправит поручение, оно появится здесь.") else empty("Загружаю заказы…"), full())
+        fresh.sortedBy { it.time }.forEachIndexed { i, o -> boxNew.addView(enter(courierCard(o), "n" + o.id, i), full()) }
 
         boxMine.addView(section("Мои заказы · ${myActive.size}"))
-        if (myActive.isEmpty()) boxMine.addView(empty("Сейчас у вас нет заказов. Возьмите заказ во вкладке «Новые»."))
-        myActive.sortedBy { it.time }.forEach { boxMine.addView(courierCard(it), full()) }
+        if (myActive.isEmpty()) boxMine.addView(emptyArt("Сейчас у вас нет заказов. Возьмите заказ во вкладке «Новые»."), full())
+        myActive.sortedBy { it.time }.forEachIndexed { i, o -> boxMine.addView(enter(courierCard(o), "m" + o.id, i), full()) }
 
         val weekStart = dayStart - 6 * 86_400_000L
         val doneWeek = orders.filter { it.step == 4 && it.courierId == deviceId && (if (it.doneAt > 0) it.doneAt else it.time) >= weekStart }
         val sum = doneToday.sumOf { it.receipt }
         boxDone.addView(section("Выполнено сегодня · ${doneToday.size}" + if (sum > 0) " · по чекам $sum ₽" else ""))
-        if (doneWeek.isNotEmpty()) boxDone.addView(text("За 7 дней: ${doneWeek.size} заказов" +
-            (doneWeek.sumOf { it.receipt }.let { if (it > 0) " · по чекам $it ₽" else "" }), 14f, c.muted, true))
+        boxDone.addView(weekCard(doneWeek, dayStart), full())
         if (doneToday.isEmpty()) boxDone.addView(empty("Сегодня пока нет доставленных заказов"))
         val rated = doneToday.filter { it.rating > 0 }
-        if (rated.isNotEmpty()) boxDone.addView(text("Средняя оценка: " + String.format("%.1f", rated.map { it.rating }.average()) + " ★ из ${rated.size} оценок", 14f, c.star, true))
+        if (rated.isNotEmpty()) boxDone.addView(text("Средняя оценка: " + String.format("%.1f", rated.map { it.rating }.average()) + " ★ · ${rated.size} " + plural(rated.size, "оценка", "оценки", "оценок"), 14f, c.star, true))
         doneToday.take(30).forEach { o ->
             boxDone.addView(card(6).apply {
                 addView(head(o), full()); addView(text(o.what, 16f, c.ink, true))
@@ -995,6 +1070,13 @@ class MainActivity : Activity() {
         drafts.remove(o.id)
         // my own message is not "incoming", so seen counters stay right
         change(o.id, { it.copy(msgs = it.msgs + m) }) { store.addMsg(o.id, m) }
+    }
+
+    /** Empty list: the sleepy-scooter picture with a hint under it. */
+    private fun emptyArt(s: String) = vbox(12).apply {
+        setGravity(Gravity.CENTER_HORIZONTAL); background = round(c.card, 22, c.line); setPadding(dp(20), dp(20), dp(20), dp(22))
+        if (img("empty") != null) addView(art("empty", 18), LinearLayout.LayoutParams(dp(220), -2))
+        addView(text(s, 15f, c.muted).apply { gravity = Gravity.CENTER }, full())
     }
 
     private fun empty(s: String) = text(s, 15f, c.muted).apply {
@@ -1101,6 +1183,138 @@ class MainActivity : Activity() {
     private fun open(i: Intent) { try { startActivity(i) } catch (e: Exception) { toast("Нет приложения, чтобы открыть это") } }
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
+    // ---------------- week stats (courier) ----------------
+
+    /** Bar chart of deliveries for the last 7 days, today on the right. */
+    private fun weekCard(done: List<Order>, dayStart: Long): View {
+        val counts = IntArray(7); val sums = IntArray(7)
+        done.forEach { o ->
+            val t = if (o.doneAt > 0) o.doneAt else o.time
+            val back = if (t >= dayStart) 0 else ((dayStart - t - 1) / 86_400_000L + 1).toInt()
+            if (back in 0..6) { counts[6 - back]++; sums[6 - back] += o.receipt }
+        }
+        val names = arrayOf("Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб")
+        val today = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 1
+        val labels = Array(7) { i -> names[((today - 6 + i) % 7 + 7) % 7] }
+        val k = card(10)
+        val head = hbox(8).apply { setGravity(Gravity.CENTER_VERTICAL) }
+        head.addView(vbox(2).apply {
+            addView(text("За 7 дней", 13f, c.muted, true))
+            addView(text("${counts.sum()} " + plural(counts.sum(), "доставка", "доставки", "доставок"), 22f, c.ink, true))
+        }, weight())
+        val total = sums.sum()
+        if (total > 0) head.addView(text("по чекам\n$total ₽", 13f, c.accentInk, true).apply {
+            gravity = Gravity.END; background = round(c.soft, 14); setPadding(dp(12), dp(8), dp(12), dp(8))
+        })
+        k.addView(head, full())
+        k.addView(WeekChart(counts, labels), LinearLayout.LayoutParams(-1, dp(140)))
+        val best = counts.indices.maxByOrNull { counts[it] }
+        if (best != null && counts[best] > 0) k.addView(text("Лучший день: ${labels[best]}, ${counts[best]} " +
+            plural(counts[best], "доставка", "доставки", "доставок"), 13f, c.muted))
+        return k
+    }
+
+    private fun plural(n: Int, one: String, few: String, many: String): String {
+        val d = n % 10; val h = n % 100
+        return if (d == 1 && h != 11) one else if (d in 2..4 && h !in 12..14) few else many
+    }
+
+    private inner class WeekChart(val counts: IntArray, val labels: Array<String>) : View(this@MainActivity) {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private var grow = 0f
+        init {
+            val a = android.animation.ValueAnimator.ofFloat(0f, 1f).setDuration(600)
+            a.addUpdateListener { grow = it.animatedValue as Float; invalidate() }
+            a.startDelay = 120; a.start()
+        }
+        override fun onDraw(cv: Canvas) {
+            val w = width.toFloat(); val h = height.toFloat()
+            val labelH = dpf(18); val numH = dpf(16); val top = numH + dpf(2); val bottom = h - labelH - dpf(4)
+            val slot = w / 7f; val bw = slot * 0.56f
+            val max = (counts.maxOrNull() ?: 0).coerceAtLeast(1)
+            p.textAlign = Paint.Align.CENTER
+            for (i in 0 until 7) {
+                val cx = slot * i + slot / 2
+                // track
+                p.color = c.field; p.style = Paint.Style.FILL
+                cv.drawRoundRect(RectF(cx - bw / 2, top, cx + bw / 2, bottom), dpf(8), dpf(8), p)
+                val v = counts[i]
+                if (v > 0) {
+                    val bh = (bottom - top) * v / max * grow
+                    val r = RectF(cx - bw / 2, bottom - bh.coerceAtLeast(dpf(10)), cx + bw / 2, bottom)
+                    p.shader = android.graphics.LinearGradient(0f, r.top, 0f, r.bottom,
+                        if (i == 6) c.accent else c.accentInk, if (i == 6) c.accent2 else (c.accentInk and 0x00FFFFFF) or 0x88000000.toInt(),
+                        android.graphics.Shader.TileMode.CLAMP)
+                    cv.drawRoundRect(r, dpf(8), dpf(8), p); p.shader = null
+                    p.color = c.ink; p.textSize = dpf(12); p.isFakeBoldText = true
+                    cv.drawText(v.toString(), cx, r.top - dpf(4), p)
+                }
+                p.color = if (i == 6) c.ink else c.muted; p.textSize = dpf(12); p.isFakeBoldText = i == 6
+                cv.drawText(labels[i], cx, h - dpf(4), p)
+            }
+        }
+    }
+
+    // ---------------- onboarding ----------------
+
+    private fun showOnboarding() {
+        if (onboarding?.isShowing == true || isFinishing) return
+        val slides = if (courier) listOf(
+            Triple("onboard-2", "Откройте смену", "Новые заказы придут уведомлением, даже если приложение свёрнуто. Возьмите заказ одной кнопкой."),
+            Triple("onboard-1", "Покупайте по списку", "Отмечайте купленное галочками. Если чего-то нет, напишите клиенту в чат."),
+            Triple("onboard-3", "Доставьте и получите оплату", "Введите сумму по чеку: клиент увидит, сколько отдать. Оценки и статистика за неделю во вкладке «Готово»."))
+        else listOf(
+            Triple("onboard-1", "Напишите, что нужно", "Например: «купи хлеб и мороженое». Приложение само составит список покупок для курьера."),
+            Triple("onboard-2", "Курьер купит и привезёт", "Следите за заказом: принят, покупаю, в пути. Можно переписываться с курьером в чате."),
+            Triple("onboard-3", "Оплата при получении", "Курьер покажет сумму по чеку. Платите наличными или переводом, когда получите покупки."))
+        val d = Dialog(this, if (c.dark) android.R.style.Theme_Material_NoActionBar_Fullscreen else android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
+        var page = 0
+        val root = vbox(0).apply { setBackgroundColor(c.bg); setPadding(dp(24), dp(16), dp(24), dp(28)) }
+        val top = hbox(0).apply { setGravity(Gravity.CENTER_VERTICAL) }
+        top.addView(text("ARGEDA", 16f, c.ink, true).apply { letterSpacing = 0.18f }, weight())
+        top.addView(text("Пропустить", 15f, c.muted, true).apply { setPadding(dp(12), dp(10), 0, dp(10)); setOnClickListener { d.dismiss() } })
+        root.addView(top, full())
+        val pic = art(slides[0].first, 32)
+        val title = text("", 26f, c.ink, true).apply { gravity = Gravity.CENTER }
+        val body = text("", 16f, c.muted).apply { gravity = Gravity.CENTER; setLineSpacing(dpf(3), 1f) }
+        val content = vbox(16).apply { setGravity(Gravity.CENTER_HORIZONTAL) }
+        content.addView(pic, LinearLayout.LayoutParams(dp(290), dp(290)))
+        content.addView(title, full()); content.addView(body, full())
+        root.addView(content, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(12) })
+        val dots = hbox(8).apply { setGravity(Gravity.CENTER) }
+        root.addView(dots, full())
+        lateinit var next: Button
+        fun show(i: Int, animate: Boolean) {
+            page = i
+            val apply = {
+                pic.setImageBitmap(img(slides[i].first)); title.text = slides[i].second; body.text = slides[i].third
+                dots.removeAllViews()
+                slides.indices.forEach { j ->
+                    dots.addView(View(this).apply { background = round(if (j == i) c.accentInk else c.line, 999) },
+                        LinearLayout.LayoutParams(dp(if (j == i) 26 else 8), dp(8)))
+                }
+                next.text = if (i == slides.size - 1) (if (courier) "Начать работу" else "Сделать первый заказ") else "Далее"
+            }
+            if (!animate) { apply(); return }
+            content.animate().alpha(0f).translationX(-dpf(24)).setDuration(140).withEndAction {
+                apply(); content.translationX = dpf(24)
+                content.animate().alpha(1f).translationX(0f).setDuration(220).start()
+            }.start()
+        }
+        next = primary("Далее") { if (page < slides.size - 1) show(page + 1, true) else d.dismiss() }
+        root.addView(next, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(20) })
+        show(0, false)
+        d.setContentView(root)
+        d.setOnDismissListener {
+            onboarding = null
+            prefs.edit().putBoolean("onboarded", true).apply()
+            if (courier && myName.isEmpty() && !isFinishing) openSettings(first = true)
+        }
+        d.window?.let { w -> w.statusBarColor = c.bg; w.navigationBarColor = c.bg }
+        onboarding = d
+        d.show()
+    }
+
     // ---------------- settings ----------------
 
     private fun openSettings(first: Boolean = false) {
@@ -1120,12 +1334,18 @@ class MainActivity : Activity() {
             addView(text("Версия ${Updater.installedName(this@MainActivity)}", 14f, c.muted, true), weight())
             addView(ghost("Проверить обновления", c.link) { checkUpdate(true) })
         }, full())
+        lateinit var dlg: AlertDialog
+        box.addView(hbox(10).apply {
+            addView(ghost("Как это работает", c.link) { dlg.dismiss(); showOnboarding() }, weight())
+            addView(ghost("Поделиться", c.link) { shareApp() }, weight())
+        }, full())
         val d = dialog()
             .setTitle(if (first) "Давайте познакомимся" else "Настройки")
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("Сохранить", null)
             .setNegativeButton(if (first) "Позже" else "Закрыть", null)
             .create()
+        dlg = d
         d.setOnShowListener {
             d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val n = name.text.toString().trim()
@@ -1148,6 +1368,14 @@ class MainActivity : Activity() {
             }
         }
         d.show()
+    }
+
+    /** Send a friend the link to the client app (couriers can share either app). */
+    private fun shareApp() {
+        val base = "https://raw.githubusercontent.com/antennashopru-web/kurer-app/main/updates/"
+        val msg = if (courier) "Курьер по городу ARGEDA.\nПриложение для заказов: ${base}kurer-client.apk\nПриложение для курьеров: ${base}kurer-courier.apk"
+                  else "Курьер по городу ARGEDA: купим и привезём за час. Скачайте приложение: ${base}kurer-client.apk"
+        open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, msg), "Поделиться приложением"))
     }
 
     private fun applyDb(v: String) {

@@ -11,7 +11,7 @@ FW=$K/fw34.zip
 B=$K/build/$ROLE
 rm -rf "$K/build/$ROLE"
 mkdir -p $B/res/mipmap-xxhdpi $B/res/mipmap-mdpi $B/res/drawable-xxhdpi $B/res/drawable-mdpi $B/assets $B/classes $B/gen
-cp $K/banners/banner-$ROLE.jpg $B/assets/ 2>/dev/null || true
+cp $K/assets-src/*.jpg $B/assets/
 printf 'package ru.kurer.app\nconst val ROLE = "%s"\n' "$ROLE" > $B/gen/Role.kt
 python3 $K/icon.py "$ROLE" "$COLOR" $B/res
 cat > $B/AndroidManifest.xml <<XML

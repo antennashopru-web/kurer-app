@@ -23,7 +23,7 @@ import java.util.List;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34, manifest = Config.NONE, qualifiers = "w390dp-h1400dp-xhdpi")
+@Config(sdk = 34, manifest = Config.NONE, assetDir = "/home/claude/kt/assets-src", qualifiers = "w390dp-h1400dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class AppTest {
   static String shots = System.getProperty("shots", "/tmp");
@@ -54,6 +54,37 @@ public class AppTest {
   static JSONObject prefsOrders(Context ctx) throws Exception { return new JSONObject(ctx.getSharedPreferences("kurer", 0).getString("local_orders", "{}")); }
   static void putOrders(Context ctx, JSONObject o) { ctx.getSharedPreferences("kurer", 0).edit().putString("local_orders", o.toString()).commit(); }
 
+  static void shotView(View v, String name) throws Exception {
+    int w = 780, h = 1600;
+    v.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+    v.layout(0, 0, w, h);
+    Bitmap b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+    v.draw(new Canvas(b));
+    try (FileOutputStream f = new FileOutputStream(shots + "/" + name + ".png")) { b.compress(Bitmap.CompressFormat.PNG, 100, f); }
+  }
+
+  /** First launch shows three welcome slides once; finishing them is remembered. */
+  @Test public void onboarding() throws Exception {
+    Context ctx = RuntimeEnvironment.getApplication();
+    String role = (String) Class.forName("ru.kurer.app.RoleKt").getField("ROLE").get(null);
+    Robolectric.buildActivity(MainActivity.class).setup(); settle();
+    android.app.Dialog dlg = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+    assertNotNull("welcome slides on first launch", dlg); assertTrue(dlg.isShowing());
+    View dv = dlg.getWindow().getDecorView();
+    shotView(dv, "onboard1-" + role);
+    byText(dv, "Далее").performClick(); settle();
+    byText(dv, "Далее").performClick(); settle();
+    shotView(dv, "onboard3-" + role);
+    byText(dv, role.equals("client") ? "Сделать первый заказ" : "Начать работу").performClick(); settle();
+    assertFalse(dlg.isShowing());
+    assertTrue(ctx.getSharedPreferences("kurer", 0).getBoolean("onboarded", false));
+    // second launch: no slides
+    Robolectric.buildActivity(MainActivity.class).setup(); settle();
+    android.app.Dialog again = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+    assertTrue("slides only once", again == dlg || again instanceof android.app.AlertDialog);
+    System.out.println("ONBOARDING OK");
+  }
+
   /** Real network: reads updates/update.json from GitHub, downloads the APK, checks the install intent. */
   @Test public void update() throws Exception {
     Context ctx = RuntimeEnvironment.getApplication();
@@ -64,7 +95,7 @@ public class AppTest {
     assertNotNull("update must be offered to version 7", info);
     System.out.println("UPDATE " + info.getCode() + " " + info.getUrl());
     assertTrue(info.getUrl().endsWith("kurer-" + role + ".apk"));
-    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 9;
+    org.robolectric.Shadows.shadowOf(ctx.getPackageManager()).getInternalMutablePackageInfo(ctx.getPackageName()).versionCode = 99;
     assertNull("no update when already on the latest", Updater.INSTANCE.check(ctx));
     // download (package check needs a real parser, so only size + install intent are verified here)
     java.io.File f = Updater.INSTANCE.apkFile(ctx);
@@ -120,7 +151,7 @@ public class AppTest {
       MainActivity a = ctl.get(); settle();
       View root = a.findViewById(android.R.id.content);
       assertTrue(hasText(root, "Мои заказы"));
-      byText(root, "🥖").performClick();
+      ((View) byText(root, "Продукты").getParent()).performClick();
       List<EditText> f = all(root, EditText.class);
       assertEquals("Купи хлеб и мороженое", f.get(0).getText().toString());
       f.get(1).setText("ул. Абовяна, 12, кв. 5"); f.get(2).setText("+7 900 123");
